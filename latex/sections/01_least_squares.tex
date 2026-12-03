@@ -1,0 +1,153 @@
+\section{Problem 1, Part 1: Non-intrusive least-squares PCE}
+\subsection{Given data and polynomial basis}
+The input is $\bY=(Y_1,\ldots,Y_{20})$, with independent
+$Y_k\sim\mathcal U[-1,1]$. The quantity of interest is the vertical
+velocity at $(0.25,0.25)$, denoted by $u(\bY)$. The given MATLAB files
+supply paired input/output samples $(\bY^{(i)},u^{(i)})$ so we can
+compute the expansion \emph{without changing or rerunning the
+underlying deterministic PDE solver} (Lecture 7, slides 59, 63).
+
+For total degree $p=3$ in $d=20$ variables, let
+\begin{align}
+\mathcal A_p & =\{\boldsymbol\alpha\in\mathbb N_0^{20}:\|\boldsymbol\alpha\|_1\le3\},\\
+M=P+1&=\#\mathcal A_p=\frac{(p+d)!}{p!d!}=\binom{23}{3}=\boxed{1771}.
+\end{align}
+This is the \emph{total-order}, rather than tensor-product, basis chosen
+in Lecture 7, slides 29--30.
+
+For the uniform probability density $1/2$ on $[-1,1]$, define
+$\varphi_n(t)=\sqrt{2n+1}\,P_n(t)$, where $P_n$ is the usual Legendre
+polynomial. In particular,
+\begin{align*}
+\varphi_0(t)&=1,&\varphi_1(t)&=\sqrt3\,t,\\
+\varphi_2(t)&=\frac{\sqrt5}{2}(3t^2-1),&
+\varphi_3(t)&=\frac{\sqrt7}{2}(5t^3-3t).
+\end{align*}
+The multivariate basis is
+\begin{equation}
+\Psi_{\boldsymbol\alpha}(\bY)
+  =\prod_{k=1}^{20}\varphi_{\alpha_k}(Y_k),\qquad
+\E[\Psi_{\boldsymbol\alpha}\Psi_{\boldsymbol\beta}]
+  =\delta_{\boldsymbol\alpha\boldsymbol\beta}.
+\end{equation}
+Enumerate the $M$ multi-indices in the order of the supplied
+\texttt{nD\_polynomial\_array.m} function, with the zero multi-index first.
+The truncated chaos expansion is
+\begin{equation}\label{eq:pce}
+u(\bY)\approx\widehat u(\bY)=\sum_{j=0}^{M-1}c_j\Psi_j(\bY).
+\end{equation}
+The Python routines \texttt{total\_degree\_indices},
+\texttt{orthonormal\_legendre}, and \texttt{design\_matrix} are
+corresponding replacements for the three supplied MATLAB utilities.
+
+\subsection{The lecture's measurement-matrix formulation}
+For $N$ \emph{paired} samples, evaluate~\eqref{eq:pce} at each row
+(slide 64):
+\begin{equation}
+\begin{bmatrix}
+\Psi_0(\bY^{(1)})&\cdots&\Psi_{M-1}(\bY^{(1)})\\
+\vdots&&\vdots\\
+\Psi_0(\bY^{(N)})&\cdots&\Psi_{M-1}(\bY^{(N)})
+\end{bmatrix}
+\underbrace{\begin{bmatrix}c_0\\\vdots\\c_{M-1}\end{bmatrix}}_{\bc\in\mathbb R^M}
+\approx
+\underbrace{\begin{bmatrix}u^{(1)}\\\vdots\\u^{(N)}\end{bmatrix}}_{\bu\in\mathbb R^N},
+\qquad\text{i.e. }\boxed{\bPsi\bc\approx\bu},
+\end{equation}
+where $\bPsi\in\mathbb R^{N\times M}$ is called the
+\emph{measurement matrix}. No derivative of a flow solver is required.
+
+For the \emph{overdetermined} case $N>M$, slide 66 minimizes the
+residual norm:
+\begin{equation}\label{eq:ls}
+\boxed{\widehat\bc_{\rm LS}
+\in\underset{\bc\in\mathbb R^M}{\arg\min}
+\|\bPsi\bc-\bu\|_2^2},\qquad
+\bPsi^{\mathsf T}\bPsi\,\widehat\bc_{\rm LS}
+=\bPsi^{\mathsf T}\bu.
+\end{equation}
+The second expression is the \emph{normal equation}; it is not
+implemented by explicitly forming an inverse, since that squares the
+matrix condition number. The provided Python implementation uses
+\texttt{scipy.linalg.lstsq} (rank-revealing QR/complete orthogonal
+factorization) to solve the same optimization problem numerically.
+
+\textbf{Important distinction from slide 66:} the homework also asks
+for $N<M$. In this \emph{underdetermined} setting, coefficients are not
+uniquely identifiable. There are generally infinitely many minimizers;
+we report the \emph{minimum-Euclidean-norm least-squares solution}
+$\arg\min\{\|\bc\|_2: \bc\in\arg\min_z\|\bPsi z-\bu\|_2\}$.
+This is a diagnostic continuation of least squares, not evidence that
+all $M$ coefficients have been recovered.
+
+\subsection{PCE moments}
+The orthonormality and $\Psi_0=1$ give (see slide 57)
+\begin{align}
+\boxed{\E[u]\approx c_0},\qquad
+\boxed{\Var(u)\approx\sum_{j=1}^{M-1}c_j^2}.
+\end{align}
+These are \emph{PCE-derived} statistics; the sample variance of the
+outputs is a separate Monte Carlo diagnostic, not a substitute for the
+coefficient-based formula.
+
+\subsection{Numerical experiments with the first $N$ rows}
+With $M=1771$, rounding the homework's $N/M$ ratios upward gives
+\begin{equation*}
+N\in\{\lceil0.5M\rceil,\lceil0.9M\rceil,
+\lceil1.1M\rceil,4M\}=\{886,1594,1949,7084\}.
+\end{equation*}
+The homework PDF describes 2,500 samples, but the actual uploaded
+\texttt{*.mat} files contain $30,000$ paired samples. We use the requested
+first-$N$ prefixes of those files; the 30,000 outputs yield an
+independent empirical reference mean $9.21548269\times10^{-4}$ and
+variance $5.00589821\times10^{-7}$ (population convention).
+
+\begin{table}[H]
+\centering\small
+\caption{Least-squares PCE statistics from the first $N$ supplied samples.}
+\begin{tabular}{rrrrr}\toprule
+$N$ & $N/M$ & PCE mean & PCE variance & Variance error vs. MC\\\midrule
+886 & 0.5003 & $5.02251\times10^{-4}$ & $4.642886\times10^{-7}$ & $-7.25\%$\\
+1594 & 0.9001 & $8.41677\times10^{-4}$ & $5.183317\times10^{-7}$ & $+3.54\%$\\
+1949 & 1.1005 & $9.20836\times10^{-4}$ & $5.033023\times10^{-7}$ & $+0.54\%$\\
+7084 & 4.0000 & $9.20610\times10^{-4}$ & $5.016252\times10^{-7}$ & $+0.21\%$\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\linewidth]{ls_convergence.png}
+\caption{PCE mean and variance from least-squares regression.
+The orange square-marked curve is the average of ten random
+selections of $N$ data pairs; the light orange shaded band covers the
+minimum and maximum estimates across those ten selections at each $N$.
+The blue curve uses the first $N$ rows, and the dashed line is the
+empirical reference from all 30,000 outputs.}
+\label{fig:ls}
+\end{figure}
+
+\paragraph{Interpretation.}
+The estimates with $N<M$ depend strongly on the minimum-norm choice:
+for $N=886$, the mean is much smaller than the empirical reference.
+For this dataset, the PCE variance is within approximately $0.54\%$
+of the MC benchmark at $N=1949\approx1.1M$ and within $0.21\%$ at
+$N=7084=4M$. Thus it appears close to convergence once the system is
+overdetermined; this is an \emph{observation for this data}, not a
+universal sampling theorem.
+
+\paragraph{What changes when we select samples at random?}
+We repeated the least-squares calculation using $N$ randomly chosen
+input/output pairs instead of the first $N$ rows. Within each selection,
+no row was used twice. We repeated this experiment ten times. For each sample size,
+we plotted the average PCE mean and variance across the ten runs
+(orange squares). The orange band spans the smallest to largest
+estimate from these runs. It displays the variation across sample
+selections and is not a confidence interval.
+
+With fewer than $1771$ samples, the least-squares system is
+underdetermined, so the estimates can change appreciably when a
+different set of data pairs is selected. With $N=1949$ or $7084$,
+the band is much narrower: the estimates depend less on the
+particular random selection and agree closely with the first-$N$
+results. Random sampling does not make an underdetermined
+least-squares fit unique.

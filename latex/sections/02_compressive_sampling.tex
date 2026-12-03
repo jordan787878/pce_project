@@ -1,0 +1,75 @@
+\section{Problem 1, Part 2: Compressive sampling (a separate method)}
+This part of the homework is \emph{not} solved by the least-squares
+normal equations. It explicitly requests basis-pursuit denoising
+(BPDN) with the SPGL1 package:
+\begin{equation}
+\widehat\bc_{\ell_1}\in\arg\min_{\bc}\|\bc\|_1
+\quad\text{subject to}\quad
+\|\bPsi\bc-\bu\|_2\le\delta,
+\qquad\delta=0.005\,\|\bu\|_2.
+\end{equation}
+Sample counts are $N=\{\lceil0.2M\rceil,\lceil0.5M\rceil,
+\lceil0.9M\rceil\}=\{355,886,1594\}$. The provided Python program
+has an SPGL1 code path for this required formulation.
+
+\textbf{Solver provenance.} SPGL1 was unavailable in the environment
+that generated the included example results. Therefore the numerical
+figures and table below were computed with an \emph{optional
+scikit-learn Lasso dual-parameter cross-check} adjusted to meet the
+same BPDN residual bound. The numerical output is \emph{not an SPGL1
+run}; users with SPGL1 installed can reproduce the assigned algorithm
+by passing \texttt{--cs-solver spgl1}.
+
+\paragraph{Direct comparison with least squares at the same $N$.}
+To compare the two reconstruction approaches fairly, we also fit the
+\emph{same first $N$ input/output pairs} using ordinary least-squares
+regression at each of these three sample sizes. Since all three values
+satisfy $N<M=1771$, the least-squares solution is the minimum-$\ell_2$-norm
+solution among those minimizing $\|\bPsi\bc-\bu\|_2$; it is not a
+uniquely identified coefficient vector. In contrast, BPDN promotes
+sparsity through an $\ell_1$ objective.
+
+\begin{table}[H]
+\centering\small
+\caption{Part 2: least squares (LS) and compressive sampling (CS) fitted
+using identical \emph{first-$N$} data pairs. CS entries use the Lasso-dual
+BPDN cross-check (not an SPGL1 run). Relative errors use the empirical
+30,000-output variance as reference.}
+\label{tab:part2}
+\begin{tabular}{rrlrrr}\toprule
+$N$ & $N/M$ & Method & PCE mean & PCE variance & Variance error \\\midrule
+355 & 0.2005 & LS & $2.225982\times10^{-4}$ & $2.722793\times10^{-7}$ & $-45.61\%$\\
+355 & 0.2005 & CS & $9.181507\times10^{-4}$ & $4.979392\times10^{-7}$ & $-0.53\%$\\
+\addlinespace[2pt]
+886 & 0.5003 & LS & $5.022510\times10^{-4}$ & $4.642886\times10^{-7}$ & $-7.25\%$\\
+886 & 0.5003 & CS & $9.202276\times10^{-4}$ & $5.001825\times10^{-7}$ & $-0.08\%$\\
+\addlinespace[2pt]
+1594 & 0.9001 & LS & $8.416772\times10^{-4}$ & $5.183317\times10^{-7}$ & $+3.54\%$\\
+1594 & 0.9001 & CS & $9.204968\times10^{-4}$ & $5.014285\times10^{-7}$ & $+0.17\%$\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.82\linewidth]{ls_vs_cs.png}
+\caption{Direct comparison of PCE moments at the same three sample sizes,
+using the first $N$ rows for both least squares and compressive sampling.
+The dashed line is the empirical 30,000-output reference.}
+\end{figure}
+
+\section{Problem 1, Part 3: Comparison}
+Table~\ref{tab:part2} and the corresponding figure compare the methods
+using exactly the same observations. At $N=355\approx0.2M$, the
+least-squares variance underestimates the empirical reference by
+$45.61\%$, whereas the sparse BPDN estimate differs by only $0.53\%$.
+At $N=886$ and $N=1594$, least squares has variance errors of
+$-7.25\%$ and $+3.54\%$, respectively, compared with $-0.08\%$ and
+$+0.17\%$ from the BPDN cross-check. The PCE mean also agrees much
+better with the reference for BPDN at these sample sizes.
+
+The underdetermined least-squares solution minimizes the coefficient
+$\ell_2$ norm, while compressive sampling minimizes the $\ell_1$ norm
+subject to a small residual. For this dataset, the improvement is
+consistent with a sparse or compressible PCE representation; it is not
+a general guarantee. Least squares becomes reliable in Part~1 once the
+sample count exceeds the number of unknown coefficients.

@@ -1,0 +1,34 @@
+\section{How to reproduce the results}
+The bundle includes the input/output \texttt{*.mat} files,
+Python replacements for the supplied MATLAB polynomial functions,
+the regression utilities, tests, plotted figures, and CSV diagnostics.
+The main entry point is \texttt{main.py} (run commands from the project root).
+\begin{verbatim}
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python main.py --method ls --random-reps 10 --seed 2026
+\end{verbatim}
+For the homework's compressive-sampling part, additionally install
+\texttt{spgl1} and run:
+\begin{verbatim}
+python -m pip install spgl1
+python main.py --method both --cs-solver spgl1
+\end{verbatim}
+For the bundled sparse cross-check instead install
+\texttt{scikit-learn} and use \texttt{--cs-solver lasso}. In either case,
+\texttt{results/moments.csv} contains the computed PCE statistics.
+The figure generation is deterministic for the specified seeds.
+
+\paragraph{Grading points.}
+Check for $M=1771$ \emph{total-order} functions; orthonormal Legendre
+normalization for uniform inputs; correct construction and dimensions
+of $\bPsi$; the least-squares residual minimization, and its
+overdetermined/underdetermined distinction; coefficient-based mean
+and variance formulas; and a proper random-without-replacement
+comparison. For Part 2, verify the \emph{different} $\ell_1$-constrained
+optimization problem and sample-dependent residual radius $\delta$.
+
+\smallskip
+\textit{Primary teaching reference: ASEN 6412 Lecture 7, Fall 2026,
+slides 29--30, 34--35, 57, and 59--66. Problem statement:
+ASEN 6412 Homework 5, Problem 1.}

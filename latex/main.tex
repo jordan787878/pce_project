@@ -1,0 +1,38 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm,booktabs,array,microtype,graphicx,caption,xcolor,float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+\graphicspath{{../results/}}
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{ASEN 6412 - Uncertainty Quantification}
+\rhead{Homework 5 / Problem 1}
+\cfoot{\thepage}
+\setlength{\headheight}{14pt}
+\setlength{\parskip}{5pt}
+\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf}
+\definecolor{slateblue}{RGB}{35,62,97}
+\hypersetup{colorlinks=true,linkcolor=slateblue,urlcolor=slateblue}
+\newcommand{\bPsi}{\boldsymbol{\Psi}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\bc}{\mathbf{c}}
+\newcommand{\bY}{\mathbf{y}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\begin{document}
+\begin{center}
+  {\Large\bfseries Instructor Solution Key: Problem 1}\\[4pt]
+  {\large Non-intrusive Polynomial Chaos Regression}\\[3pt]
+  \textit{ASEN 6412 -- Homework 5 -- Fall 2026}
+\end{center}
+\vspace{5pt}
+\noindent\textbf{Methodological source:} Lecture 7, slides 29--30, 34--35, 57, and 59--66 (especially 63--66). The solution uses the supplied input/output observations and does not solve or modify the cavity-flow PDE solver. Part 1 is the slide's \emph{non-intrusive least-squares} approach; Parts 2--3 separately address the homework's compressive-sampling request.
+
+\input{sections/01_least_squares}
+\input{sections/02_compressive_sampling}
+\input{sections/03_reproducibility}
+\end{document}
