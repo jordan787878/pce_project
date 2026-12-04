@@ -1,0 +1,2 @@
+timestamp              draws      wall_s      core_s  core_s/draw      core_h
+2026-12-04 09:44:22        0       244.6         0.0         0.00      0.0000
