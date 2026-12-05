@@ -7,6 +7,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import LogNorm
 from utilities.sensitivity import sobol_indices, sliced_sobol_indices
 
 BASE = Path(__file__).resolve().parent
@@ -19,7 +20,7 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=8):
+def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=8, log_y=True):
     """Analyze one model; slice_dim uses the user-facing one-based input number."""
     model_path, output_dir = Path(model_path), Path(output_dir)
     with np.load(model_path, allow_pickle=False) as model:
@@ -71,12 +72,19 @@ def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=
                          label=labels[remaining[j]], linewidth=2, antialiased=True,
                          solid_capstyle='round', solid_joinstyle='round')
         axes[0].set(xlabel=f'Fixed y{slice_dim} (standardized)', ylabel="Total Sobol' index",
-                    ylim=(0, 1.05), title=f'Top {len(order)} remaining inputs by global total index')
+                    title=f'Top {len(order)} remaining inputs by global total index')
+        if log_y:
+            axes[0].set_yscale('log')
+            axes[0].set_ylim(1e-3, 1)
+        else:
+            axes[0].set_ylim(0, 1.05)
         axes[0].grid(alpha=0.25)
         axes[0].legend(ncol=2, fontsize=8)
         heatmap = axes[1].imshow(np.ma.masked_invalid(sliced['total_order'].T), origin='lower',
                                  aspect='auto', extent=(-1, 1, -0.5, len(remaining)-0.5),
-                                 interpolation='nearest', vmin=0, vmax=1, cmap='viridis')
+                                 interpolation='nearest', cmap='viridis',
+                                 norm=LogNorm(vmin=1e-3, vmax=1) if log_y else None,
+                                 vmin=None if log_y else 0, vmax=None if log_y else 1)
         axes[1].set(yticks=np.arange(len(remaining)),
                     yticklabels=[labels[k] for k in remaining],
                     xlabel=f'Fixed y{slice_dim} (standardized)', title='All remaining inputs')
