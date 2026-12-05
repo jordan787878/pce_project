@@ -28,12 +28,12 @@ from utilities import (
 BASE = Path(__file__).resolve().parent
 
 
-def load_ls_sample_sizes(config_path, available_samples):
-    """Read explicit LS counts and validate before fitting or writing results."""
+def load_sample_sizes(config_path, available_samples, method):
+    """Read explicit sample counts and validate before fitting or writing results."""
     with Path(config_path).open() as stream:
         config = json.load(stream)
     if not isinstance(config, dict) or set(config) != {'sample_sizes'}:
-        raise ValueError('LS config must be an object containing only "sample_sizes"')
+        raise ValueError(f'{method} config must be an object containing only "sample_sizes"')
     ns = config['sample_sizes']
     if (not isinstance(ns, list) or not ns
             or any(type(n) is not int or n < 1 for n in ns)):
@@ -41,9 +41,13 @@ def load_ls_sample_sizes(config_path, available_samples):
     if len(set(ns)) != len(ns):
         raise ValueError('sample_sizes must not contain duplicate counts')
     if max(ns) > available_samples:
-        raise ValueError(f'LS config needs {max(ns)} samples but only '
+        raise ValueError(f'{method} config needs {max(ns)} samples but only '
                          f'{available_samples} available')
     return sorted(ns)
+
+
+def load_ls_sample_sizes(config_path, available_samples):
+    return load_sample_sizes(config_path, available_samples, "LS")
 
 
 def sizes(m: int, factors: list[float]) -> list[int]:
@@ -51,7 +55,7 @@ def sizes(m: int, factors: list[float]) -> list[int]:
     return [math.ceil(f*m - 1e-12) for f in factors]
 
 
-def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs_solver="spgl1",
+def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs_solver="lasso",
               models_dir=None):
     """Evaluate nested sample sizes, reusing a single maximal design matrix."""
     if selection == 'first':
@@ -133,7 +137,7 @@ def plot_curves(rows, m, ref_mean, ref_variance, fname, random_reps):
         ns = [r['n'] for r in first]
         values = np.array([r[field] for r in first])
         axis.plot(x, values, 'o-', label='First N rows', lw=2, color='tab:blue')
-        axis.axhline(ref, color='gray', linestyle='--', label='30k-sample MC reference')
+        axis.axhline(ref, color='gray', linestyle='--', label='Empirical MC reference')
         if random_reps:
             avg, low, high, n_trials = random_trial_envelope(rows, field, ns)
             axis.fill_between(
@@ -144,7 +148,7 @@ def plot_curves(rows, m, ref_mean, ref_variance, fname, random_reps):
             axis.plot(x, avg, 's-', color='tab:orange', lw=2,
                       label=f'Random selections: mean ({n_trials} trials)',
                       zorder=3)
-        axis.set_xlabel('N / M  (M=1771)')
+        axis.set_xlabel(f'N / M  (M={m})')
         axis.set_ylabel(ylabel)
         axis.grid(alpha=0.25)
         axis.ticklabel_format(axis='y', style='sci', scilimits=(-3, 3))
@@ -158,8 +162,7 @@ def part2_comparison_table(rows, m, ref_var):
     """Pair LS and BPDN fits using the identical first-N samples in Part 2.
 
     This is a direct, per-N comparison, not the random-trial average from
-    Part 1. All BPDN sample sizes are strictly smaller than M, so the
-    unregularized LS estimates are minimum-norm solutions.
+    Part 1. For N < M, the LS estimates are minimum-norm solutions.
     """
     cs_rows = sorted((r for r in rows if r['method'] == 'cs' and
                       r['selection'] == 'first'), key=lambda r: r['n'])
@@ -184,9 +187,8 @@ def part2_comparison_table(rows, m, ref_var):
     return combined
 
 
-def plot_comparison(rows, ref_mean, ref_variance, fname):
-    """Compare LS and BPDN only at the same three first-N sample sizes."""
-    m = 1771
+def plot_comparison(rows, ref_mean, ref_variance, fname, m):
+    """Compare LS and BPDN at matching first-N sample sizes."""
     compared = part2_comparison_table(rows, m, ref_variance)
     x = np.array([r['N_over_M'] for r in compared])
     fig, axs = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
@@ -195,9 +197,9 @@ def plot_comparison(rows, ref_mean, ref_variance, fname):
                 lw=2, label='Least squares (same first N)')
         ax.plot(x, [r[f'cs_{field}'] for r in compared], 's-',
                 lw=2, label='Compressive sampling (BPDN)')
-        ax.axhline(truth, ls='--', color='gray', label='30k-sample MC reference')
-        ax.set_xticks(x, ['0.2M', '0.5M', '0.9M'])
-        ax.set_xlabel('Number of first-N sample pairs  (M = 1771)')
+        ax.axhline(truth, ls='--', color='gray', label='Empirical MC reference')
+        ax.set_xticks(x, [str(row['N']) for row in compared])
+        ax.set_xlabel(f'Number of first-N sample pairs  (M = {m})')
         ax.set_ylabel('PCE ' + field)
         ax.grid(alpha=0.25)
         ax.ticklabel_format(axis='y', style='sci', scilimits=(-3, 3))
@@ -208,26 +210,34 @@ def plot_comparison(rows, ref_mean, ref_variance, fname):
 
 
 def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'results',
-        cs_solver='spgl1', ls_config=BASE/'configs'/'pce_ls_fitted_sample_size.json'):
+        cs_solver='lasso', ls_config=BASE/'configs'/'pce_ls_fitted_sample_size.json',
+        data_dir=BASE/'data'/'hw5', degree=3, cs_config=None):
     output_dir = Path(output_dir)
-    y, u = load_samples(BASE / 'data')
+    cs_only = set(methods) == {'cs'}
+    if degree < 0:
+        raise ValueError('degree must be nonnegative')
+    y, u = load_samples(data_dir)
     ls_ns = load_ls_sample_sizes(ls_config, len(u)) if 'ls' in methods else None
-    output_dir.mkdir(parents=True, exist_ok=True)
+    cs_ns = (load_sample_sizes(cs_config, len(u), 'CS')
+             if 'cs' in methods and cs_config is not None else None)
     d = y.shape[1]
-    p = 3
+    p = degree
     idx = total_degree_indices(d, p)
     m = len(idx)
-    assert m == 1771
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if 'cs' in methods and cs_ns is None:
+        cs_ns = sizes(m, [0.2, 0.5, 0.9])
     ref_mean = float(np.mean(u))
     ref_var = float(np.var(u, ddof=0))
     print(f'd={d}, p={p}, M={m}, available paired samples={len(u)}')
-    print(f'30k-sample MC reference: mean={ref_mean:.10g}, variance={ref_var:.10g}')
-    np.savetxt(output_dir / 'multi_indices.csv', idx, fmt='%d', delimiter=',')
-    np.savetxt(output_dir / 'mc_reference.csv', [[len(u), ref_mean, ref_var]],
-               delimiter=',', header='N,mean,variance', comments='')
+    print(f'{len(u):,}-sample MC reference: mean={ref_mean:.10g}, variance={ref_var:.10g}')
+    if not cs_only:
+        np.savetxt(output_dir / 'multi_indices.csv', idx, fmt='%d', delimiter=',')
+        np.savetxt(output_dir / 'mc_reference.csv', [[len(u), ref_mean, ref_var]],
+                   delimiter=',', header='N,mean,variance', comments='')
     all_rows = []
     for method in methods:
-        ns = ls_ns if method == 'ls' else sizes(m, [0.2, 0.5, 0.9])
+        ns = ls_ns if method == 'ls' else cs_ns
         if len(u) < max(ns):
             raise ValueError(f'{method} needs {max(ns)} samples but only {len(u)} available.')
         print(f'{method} sample sizes: {ns}', flush=True)
@@ -239,13 +249,14 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
                 rows.extend(one_curve(y, u, idx, ns, method, 'random',
                                       seed=random_seed + rep, verbose=True))
         all_rows.extend(rows)
-        plot_curves(rows, m, ref_mean, ref_var, output_dir / f'{method}_convergence.png',
-                    random_reps=random_reps if method == 'ls' else 0)
-    if 'cs' in methods:
+        if not cs_only:
+            plot_curves(rows, m, ref_mean, ref_var, output_dir / f'{method}_convergence.png',
+                        random_reps=random_reps if method == 'ls' else 0)
+    if cs_only:
+        return all_rows
+    if 'cs' in methods and 'ls' in methods:
         # A fair Part 2 comparison needs LS and CS at exactly the same N.
-        # Reuse Part 1 first-N LS rows at 886 and 1594 when present, and
-        # explicitly compute any missing first-N LS cases (notably N=355).
-        cs_ns = sizes(m, [0.2, 0.5, 0.9])
+        # Reuse available LS fits and compute missing configured CS baselines.
         available_ls_n = {r['n'] for r in all_rows if
                           r['method'] == 'ls' and r['selection'] == 'first'}
         missing_ls_n = [n for n in cs_ns if n not in available_ls_n]
@@ -258,7 +269,7 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
             writer = csv.DictWriter(fp, fieldnames=list(comparison[0]))
             writer.writeheader()
             writer.writerows(comparison)
-        plot_comparison(all_rows, ref_mean, ref_var, output_dir/'ls_vs_cs.png')
+        plot_comparison(all_rows, ref_mean, ref_var, output_dir/'ls_vs_cs.png', m)
     if all_rows:
         keys = list(dict.fromkeys(k for row in all_rows for k in row))
         with (output_dir/'moments.csv').open('w', newline='') as fp:
@@ -290,15 +301,24 @@ if __name__ == '__main__':
     parser.add_argument('--random-reps', type=int, default=0,
                         help='Number of random LS trials (plot mean and min-max band; default: 0, disabled)')
     parser.add_argument('--seed', type=int, default=2026)
+    parser.add_argument('--data-dir', type=Path, default=BASE/'data'/'hw5',
+                        help='Folder containing paired y_samples/u_samples MAT or CSV files')
+    parser.add_argument('--output-dir', type=Path, default=BASE/'results',
+                        help='Destination for models, statistics, and plots')
+    parser.add_argument('--degree', type=int, default=3, help='Total polynomial degree (default: 3)')
     parser.add_argument('--ls-config', type=Path,
                         default=BASE/'configs'/'pce_ls_fitted_sample_size.json',
                         help='JSON file containing LS sample_sizes (also used for random LS trials)')
-    parser.add_argument('--cs-solver', choices=['spgl1', 'lasso'], default='spgl1',
-                        help='Use SPGL1 as requested; lasso is an optional dual cross-check')
+    parser.add_argument('--cs-config', type=Path,
+                        help='JSON CS sample_sizes; omitted: N/M ratios 0.2, 0.5, 0.9')
+    parser.add_argument('--cs-solver', choices=['spgl1', 'lasso'], default='lasso',
+                        help='CS solver: scikit-learn Lasso by default; SPGL1 remains optional')
     args = parser.parse_args()
     requested = ('ls', 'cs') if args.method == 'both' else (args.method,)
     try:
         run(methods=requested, random_reps=args.random_reps, random_seed=args.seed,
-            cs_solver=args.cs_solver, ls_config=args.ls_config)
+            cs_solver=args.cs_solver, ls_config=args.ls_config,
+            data_dir=args.data_dir, output_dir=args.output_dir, degree=args.degree,
+            cs_config=args.cs_config)
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')
