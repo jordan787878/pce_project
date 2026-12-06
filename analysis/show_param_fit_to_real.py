@@ -6,6 +6,7 @@ from PIL import Image
 import imageio_ffmpeg
 
 import subprocess
+import json
 
 from src.shape_model import body_mesh
 from src.mesh_load import load_file
@@ -25,8 +26,9 @@ def compare(real, params, anim: str = None, duration: float = 8, fps: int = 50, 
                     window_size=(1200, 650))
 
     pl.subplot(0, 0)
-    actor = pl.add_mesh(real, scalars='distance', cmap='BrBG_r', smooth_shading=True,
-                        clim=clim, show_scalar_bar=False)
+    # actor = pl.add_mesh(real, scalars='distance
+    actor = pl.add_mesh(real, scalars='distance', cmap='managua_r', smooth_shading=True,
+                            clim=clim, show_scalar_bar=False)
 
     pl.subplot(0, 1)
     pl.add_mesh(model, color='lightgray', smooth_shading=True)
@@ -86,9 +88,22 @@ def compare(real, params, anim: str = None, duration: float = 8, fps: int = 50, 
 
     return pl
 
+def load_fit(real_path, real_scale, fit_path, fit_scale):
+    real_mesh = pv.wrap(load_file(real_path, real_scale))
+    with open(fit_path, 'r', encoding = 'utf-8') as f:
+        fit = json.load(f)
+
+    fit_mesh = body_mesh(b_A = fit['y1'], c_A = fit['y2'], a_B = fit['y3'], 
+                         b_B = fit['y4'], c_B = fit['y5'], theta = fit['y6'], 
+                         phi = fit['y7'], s = fit['y8'], k = fit['y9'], 
+                         tau = fit['y10'], eps1 = fit['y11'])
+    fit_mesh.apply_scale(fit_scale)
+
+    return real_mesh, fit_mesh
+
 # region Bodies
 ## Vesta
-vesta_real   = pv.wrap(load_file('data/project/meshes/real/Vesta-256V.obj', 1))
+vesta_real   = pv.wrap(load_file('data/project/meshes/real/vesta.obj', 1))
 vesta_params = body_mesh(b_A = 278.6 / 286.3, c_A = 223.2 / 286.3,
                          a_B = 0.5, b_B = 0.5, c_B = 0.5,
                          theta = 0.0, phi = 0.0, s = 0.0, k = 0.0, 
@@ -96,12 +111,9 @@ vesta_params = body_mesh(b_A = 278.6 / 286.3, c_A = 223.2 / 286.3,
 vesta_params.apply_scale(286.3)   # vesta semimajor axis km
 
 ## Bennu
-bennu_real  = pv.wrap(load_file('data/project/meshes/real/g_00880mm_alt_ptm_0000n00000_v020.obj', 1e3))
-benn_params = body_mesh(b_A = 536.10 / 564.73, c_A = 498.49 / 564.73,
-                        a_B = 0.5, b_B = 0.5, c_B = 0.5,
-                        theta = 0.0, phi = 0.0, s = 0.0, k = 0.0, 
-                        tau = 0.0, eps1 = 1.385)
-benn_params.apply_scale(564.73 / 2)   # half longest equatorial extent m
+bennu_real, bennu_params = load_fit('data/project/meshes/real/bennu.obj', 1e3,
+                                    'data/project/meshes/real/bennu_params_fit.json', 
+                                    564.73/2) # half largest axis
 
 ## Itokawa
 itok_real   = pv.wrap(load_file('data/project/meshes/real/itokawa.obj', 1e3))
@@ -138,8 +150,8 @@ arro_params = body_mesh(b_A = 19.9 / 20.6, c_A = 9.4 / 20.6,
                         tau = 0.0, eps1 = 1.0,
                         scale = 20600 / 2)    # Wenu semi-major axis [m]
 
-arro_comp = compare(arro_real, arro_params)
-arro_comp.show()
+# arro_comp = compare(arro_real, arro_params)
+# arro_comp.show()
 
 # endregion
 
@@ -152,8 +164,8 @@ arro_comp.show()
 
 # bennu_comp = compare(bennu_real, benn_params, 
 #                      anim = 'results/parameter_fits/bennu_fit_orbit.gif')
-# bennu_comp = compare(bennu_real, benn_params)
-# bennu_comp.show()
+bennu_comp = compare(bennu_real, bennu_params)
+bennu_comp.show()
 
 # itok_comp = compare(itok_real, itok_params, 
 #                      anim = 'results/parameter_fits/itok_fit_orbit.gif',
