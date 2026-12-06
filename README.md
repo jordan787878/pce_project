@@ -118,3 +118,10 @@ python predict_models.py \
   --input data/project/meshes/real/arrokoth_params_fit.json \
   --model results/models_ls/models/pce_ls_first_N684.npz
 ```
+
+### Validation against the truth
+```bash
+python validate_models.py \
+  --predictions results/predictions/arrokoth_lsN684.csv \
+  --truth data/project/occultations/arrokoth_true_rates.csv
+```
