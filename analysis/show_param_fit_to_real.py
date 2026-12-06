@@ -7,6 +7,7 @@ import imageio_ffmpeg
 
 import subprocess
 import json
+from pathlib import Path
 
 from src.shape_model import body_mesh
 from src.mesh_load import load_file
@@ -30,12 +31,12 @@ def compare(real, params, anim: str = None, duration: float = 8, fps: int = 50, 
     actor = pl.add_mesh(real, scalars='distance', cmap='managua_r', smooth_shading=True,
                             clim=clim, show_scalar_bar=False)
 
-    guh = pv.to_trimesh(real, triangulate=True)
-    distances = np.linalg.norm(guh.vertices - guh.center_mass, axis=1)
-    max_radius = distances.max()
-    sphere = trm.creation.icosphere(subdivisions=3, radius=max_radius)
-    sphere.apply_translation(guh.center_mass)
-    pl.add_mesh(pv.wrap(sphere), opacity = 0.5, color = 'blue')
+    # guh = pv.to_trimesh(real, triangulate=True)
+    # distances = np.linalg.norm(guh.vertices - guh.center_mass, axis=1)
+    # max_radius = distances.max()
+    # sphere = trm.creation.icosphere(subdivisions=3, radius=max_radius)
+    # sphere.apply_translation(guh.center_mass)
+    # pl.add_mesh(pv.wrap(sphere), opacity = 0.5, color = 'blue')
 
     pl.subplot(0, 1)
     pl.add_mesh(model, color='lightgray', smooth_shading=True)
@@ -96,47 +97,83 @@ def compare(real, params, anim: str = None, duration: float = 8, fps: int = 50, 
     return pl
 
 def load_fit(real_path, real_scale, fit_path, fit_scale):
-    real_mesh = pv.wrap(load_file(real_path, real_scale))
+    # load real
+    real_tri = load_file(real_path, real_scale)
+
+    # apply mesh rotations depending on body
+    name = Path(real_path).stem
+    match name:
+        case 'arrokoth':
+            pass
+        case 'bennu':
+            pass
+        case 'itokawa':
+            real_tri.apply_transform(trm.transformations.rotation_matrix(np.pi, [0, 1, 0]))
+        case 'chury':
+            real_tri.apply_transform(trm.transformations.rotation_matrix(np.pi, [0, 1, 0]))
+        case 'vesta':
+            pass
+
+    # center mesh
+    real_mesh = pv.wrap(real_tri.apply_translation(-real_tri.center_mass))
+
+    # build parameterized mesh from config file
     with open(fit_path, 'r', encoding = 'utf-8') as f:
         fit = json.load(f)
 
-    fit_mesh = body_mesh(b_A = fit['y1'], c_A = fit['y2'], a_B = fit['y3'], 
-                         b_B = fit['y4'], c_B = fit['y5'], theta = fit['y6'], 
-                         phi = fit['y7'], s = fit['y8'], k = fit['y9'], 
-                         tau = fit['y10'], eps1 = fit['y11'])
+    b_A = fit['y1']
+    c_A = fit['y2'] * b_A
+    a_B = fit['y3']
+    b_B = fit['y4'] * a_B
+    c_B = fit['y5'] * b_B
+
+    fit_mesh = body_mesh(b_A=b_A, c_A=c_A, a_B=a_B, b_B=b_B, c_B=c_B,
+                         theta=np.radians(fit['y6']),
+                         phi=np.radians(fit['y7'] + 180.0),   # +180 to match the real mesh's frame
+                         s=fit['y8'], k=fit['y10'],
+                         tau=np.radians(fit['y9']), eps1=fit['y11'])
     fit_mesh.apply_scale(fit_scale)
 
     return real_mesh, fit_mesh
 
 # region Bodies
 ## Vesta
-vesta_real   = pv.wrap(load_file('data/project/meshes/real/vesta.obj', 1))
-vesta_params = body_mesh(b_A = 278.6 / 286.3, c_A = 223.2 / 286.3,
-                         a_B = 0.5, b_B = 0.5, c_B = 0.5,
-                         theta = 0.0, phi = 0.0, s = 0.0, k = 0.0, 
-                         tau = 0.0, eps1 = 1.0)
-vesta_params.apply_scale(286.3)   # vesta semimajor axis km
+vesta_real, vesta_params = load_fit('data/project/meshes/real/vesta.obj', 1,
+                                    'data/project/meshes/real/vesta_params_fit.json',
+                                    286.3)
+# vesta_comp = compare(vesta_real, vesta_params)
+# vesta_comp.show()
 
 ## Bennu
 bennu_real, bennu_params = load_fit('data/project/meshes/real/bennu.obj', 1e3,
                                     'data/project/meshes/real/bennu_params_fit.json', 
                                     564.73/2) # half largest axis
 
+# bennu_comp = compare(bennu_real, benn_params, 
+#                      anim = 'results/parameter_fits/bennu_fit_orbit.gif')
+
+# bennu_comp = compare(bennu_real, bennu_params)
+# bennu_comp.show()
+
 ## Itokawa
-itok_real   = pv.wrap(load_file('data/project/meshes/real/itokawa.obj', 1e3))
-itok_params = body_mesh(b_A = 0.6013, c_A = 0.4641,
-                        a_B = 0.5309, b_B = 0.4438, c_B = 0.3136,
-                        theta = -0.054, phi = 0.1279,
-                        s = 0.8054, k = 0.3573,
-                        tau = 0.8327, eps1 = 1.0)
-itok_params.apply_scale(233.7409)                       # lobe A semi-major axis, m
-itok_params.apply_translation(-itok_params.center_mass) # center on center of mass
-itok_params.apply_transform(trm.transformations.rotation_matrix(-0.1143, [0, 0, 1]))
+itok_real, itok_params = load_fit('data/project/meshes/real/itokawa.obj', 1e3,
+                                  'data/project/meshes/real/itokawa_params_fit.json',
+                                  233.7409)
 
 # itok_comp = compare(itok_real, itok_params)
 # itok_comp.show()
 
+# itok_comp = compare(itok_real, itok_params, 
+#                      anim = 'results/parameter_fits/itok_fit_orbit.gif',
+#                      zoom = 1.2)
+
 ## 67P
+chury_real, chury_params = load_fit('data/project/meshes/real/chury.obj', 1e3,
+                                    'data/project/meshes/real/chury_params_fit.json',
+                                    2050)
+chury_comp = compare(chury_real, chury_params)
+chury_comp.show()
+
 # chury_real    = pv.wrap(load_file('data/project/meshes/real/cg_mspcd_shap2_001m_cart.obj', 1e3))
 # chury_params  = body_mesh(b_A = 1.63 / 4.10, c_A = 3.52 / 4.10,                   # big lobe: thin axis along y
 #                         a_B = 2.50 / 4.10, b_B = 1.64 / 4.10, c_B = 2.14 / 4.10, # small lobe: thin axis along y
@@ -146,47 +183,18 @@ itok_params.apply_transform(trm.transformations.rotation_matrix(-0.1143, [0, 0, 
 # chury_params.apply_scale(4100 / 2)   # big-lobe semi-major axis m
 
 ## Arrokoth
-arro_tri = load_file('data/project/meshes/real/arrokoth.obj', 1e3)
-arro_tri.apply_translation(-arro_tri.center_mass)
-arro_real = pv.wrap(arro_tri)
+arro_real, arro_params = load_fit('data/project/meshes/real/arrokoth.obj', 1e3,
+                                  'data/project/meshes/real/arrokoth_params_fit.json',
+                                  20600 / 2)
 
-arro_params = body_mesh(b_A = 19.9 / 20.6, c_A = 9.4 / 20.6,
-                        a_B = 15.4 / 20.6, b_B = 13.8 / 20.6, c_B = 9.8 / 20.6,
-                        theta = 0.0, phi = np.pi,
-                        s = 0.95, k = 0.15,
-                        tau = 0.0, eps1 = 1.0,
-                        scale = 20600 / 2)    # Wenu semi-major axis [m]
-
-arro_comp = compare(arro_real, arro_params)
-arro_comp.show()
-
-# endregion
-
-# region Plotting
-# vesta_comp = compare(vesta_real, vesta_params, 
-#                      anim = 'results/parameter_fits/vesta_fit_orbit.gif')
-# vesta_comp = compare(vesta_real, vesta_params)
-# vesta_comp.show()
-# vesta_comp.save_graphic('results/parameter_fits/vesta_fit.pdf')
-
-# bennu_comp = compare(bennu_real, benn_params, 
-#                      anim = 'results/parameter_fits/bennu_fit_orbit.gif')
-# bennu_comp = compare(bennu_real, bennu_params)
-# bennu_comp.show()
-
-# itok_comp = compare(itok_real, itok_params, 
-#                      anim = 'results/parameter_fits/itok_fit_orbit.gif',
-#                      zoom = 1.2)
-
-
-# chury_comp = compare(chury_real, chury_params,
-#                      anim = 'results/parameter_fits/chury_fit_orbit.gif')
-# chury_comp = compare(chury_real, chury_params)
-# chury_comp.show()
-
+# arro_comp = compare(arro_real, arro_params)
+# arro_comp.show()
 # arro_comp = compare(arro_real, arro_params,
 #                     anim = 'results/parameter_fits/arro_fit_orbit.gif',
 #                     zoom = 1.35)
+
+
+
 
 
 

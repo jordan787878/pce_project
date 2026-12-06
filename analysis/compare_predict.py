@@ -8,7 +8,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 ROOT = Path('/Users/zael5647/pce_project')
-PRED_FILE = ROOT / 'results' / 'predictions' / 'arrokoth_lsN684.csv'
+PRED_FILE = ROOT / 'results' / 'predictions' / 'arrokoth_lsN684_log10_logR_a.csv'
 OUT_DIR = ROOT / 'results' / 'predictions'
 
 # Truth simulations: occultation events per orbit at each R/a
@@ -30,7 +30,7 @@ def plot(table, fname):
             label='PCE prediction')
     ax.scatter(table['R_a'], table['truth'], s=40, marker='s', facecolors='none',
                edgecolors='black', linewidths=1.2, label='Truth simulation', zorder=3)
-    ax.set(xscale='log', yscale='log', xlabel='R/a', ylabel='Occultation events per orbit')
+    ax.set(yscale='log', xlabel='R/a', ylabel='Occultation events per orbit')
     ax.grid(True, which='major', color='#e7e7e7', lw=0.6)
     ax.set_axisbelow(True)
     ax.legend(frameon=False)
