@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import csv
+import re
 from pathlib import Path
 import matplotlib
 matplotlib.use('Agg')
@@ -35,7 +36,13 @@ def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=
         if not 1 <= slice_dim <= d:
             raise ValueError(f'--slice-dim must be between 1 and {d}')
         sliced = sliced_sobol_indices(c, idx, slice_dim-1, np.linspace(-1, 1, slice_points))
-    output_dir = output_dir / model_path.stem
+    folder = model_path.stem
+    parent = model_path.parent
+    group = parent.parent if parent.name == 'models' else parent
+    match = re.fullmatch(r'models_(deg[0-9]+)_(ls|cs)', group.name)
+    if match and folder.startswith(f'pce_{match[2]}_'):
+        folder = f'pce_{match[1]}_{folder.removeprefix("pce_")}'
+    output_dir = output_dir / folder
     output_dir.mkdir(parents=True, exist_ok=True)
     labels = [f'y{i+1}' for i in range(d)]
     write_csv(output_dir / 'global_sobol.csv',

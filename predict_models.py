@@ -158,6 +158,12 @@ def default_prediction_path(input_path, model_path):
     model_stem = Path(model_path).stem
     match = re.fullmatch(r'pce_(ls|cs)_first_N(\d+)', model_stem)
     model_label = f'{match.group(1)}N{match.group(2)}' if match else model_stem.removeprefix('pce_')
+    if match:
+        parent = Path(model_path).parent
+        group = parent.parent if parent.name == 'models' else parent
+        degree = re.fullmatch(rf'models_(deg[0-9]+)_{match[1]}', group.name)
+        if degree:
+            model_label = f'{degree[1]}_{model_label}'
     return BASE / 'results/predictions' / f'{body}_{model_label}.csv'
 
 

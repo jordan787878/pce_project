@@ -30,7 +30,13 @@ def main():
     try:
         true_x, true_y = read_curve(args.truth, 'count')
         single = len(args.predictions) == 1
-        name = args.predictions[0].stem if single else f'{args.truth.stem}_model_comparison'
+        stems = [path.stem for path in args.predictions]
+        body, separator, _ = stems[0].partition('_')
+        prefix = body + separator
+        if separator and all(stem.startswith(prefix) for stem in stems):
+            name = prefix + '_'.join(stem.removeprefix(prefix) for stem in stems)
+        else:
+            name = '_'.join(stems)
         output = args.output or Path('results/validation') / f'{name}_vs_truth.png'
         output.parent.mkdir(parents=True, exist_ok=True)
         fig, ax = plt.subplots(figsize=(7, 4.5), constrained_layout=True)
