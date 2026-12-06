@@ -33,10 +33,10 @@ def main():
         stems = [path.stem for path in args.predictions]
         body, separator, _ = stems[0].partition('_')
         prefix = body + separator
-        if separator and all(stem.startswith(prefix) for stem in stems):
-            name = prefix + '_'.join(stem.removeprefix(prefix) for stem in stems)
-        else:
-            name = '_'.join(stems)
+        if not separator or not all(stem.startswith(prefix) for stem in stems):
+            prefix = ''
+        labels = [stem.removeprefix(prefix) for stem in stems]
+        name = prefix + '_'.join(labels)
         output = args.output or Path('results/validation') / f'{name}_vs_truth.png'
         output.parent.mkdir(parents=True, exist_ok=True)
         fig, ax = plt.subplots(figsize=(7, 4.5), constrained_layout=True)
@@ -45,8 +45,11 @@ def main():
         for i, path in enumerate(args.predictions):
             pred_x, pred_y = read_curve(path, 'prediction')
             ax.plot(pred_x, pred_y, linestyle='--', marker=markers[i % len(markers)],
-                    label=path.stem)
+                    label=labels[i])
         title = name if single else 'Predicted and observed occultations'
+        if prefix:
+            asteroid = body[:1].upper() + body[1:]
+            title = f'Predicted and observed occultations for {asteroid}'
         ax.set(xlabel=r'$R_a$', ylabel='Occultations (count)', title=title)
         ax.grid(alpha=0.25)
         ax.legend()

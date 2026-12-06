@@ -132,7 +132,8 @@ python validate_models.py \
   --predictions results/predictions/arrokoth_lsN684.csv \
                 results/predictions/arrokoth_gpN684.csv \
                 results/predictions/arrokoth_deg3_lsN912.csv \
-  --truth data/project/occultations/arrokoth_true_rates.csv \
+                results/predictions/arrokoth_deg3_csN912.csv \
+  --truth data/project/occultations/arrokoth_true_rates.csv
 ```
 
 ### Gaussian process prediction
