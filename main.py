@@ -25,6 +25,8 @@ from utilities import (
     least_squares_fit, pce_moments, compressed_sensing_fit
 )
 
+from utilities.regression import algorithm1_fit
+
 BASE = Path(__file__).resolve().parent
 
 
@@ -56,7 +58,7 @@ def sizes(m: int, factors: list[float]) -> list[int]:
 
 
 def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs_solver="lasso",
-              models_dir=None):
+              models_dir=None, output_transform="identity", alg1=False, cv_seed=2026):
     """Evaluate nested sample sizes, reusing a single maximal design matrix."""
     if selection == 'first':
         subset = np.arange(max(ns), dtype=int)
@@ -74,8 +76,13 @@ def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs
             c, rank = least_squares_fit(a_n, b_n)
             diagnostics = {'rank': rank}
         elif method == 'cs':
-            c, delta, info = compressed_sensing_fit(a_n, b_n, solver=cs_solver)
-            diagnostics = {'delta': delta, 'solver': cs_solver}
+            diagnostics = {'solver': cs_solver}
+            if alg1:
+                c, delta, cv = algorithm1_fit(a_n, b_n, cs_solver, cv_seed)
+                diagnostics.update(cv)
+            else:
+                c, delta, info = compressed_sensing_fit(a_n, b_n, solver=cs_solver)
+            diagnostics['delta'] = delta
         else:
             raise ValueError('Unknown method')
         if selection == 'first' and models_dir is not None:
@@ -85,7 +92,7 @@ def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs
                 model_dir / f'pce_{method}_first_N{n}.npz',
                 coefficients=c, indices=indices, n=n, method=method,
                 selection=selection, basis='orthonormal_legendre_uniform_minus1_1',
-                **diagnostics,
+                output_transform=output_transform, **diagnostics,
             )
         mean, var = pce_moments(c)
         row = dict(method=method, selection=selection,
@@ -96,6 +103,11 @@ def one_curve(y, u, indices, ns, method, selection, seed=None, verbose=False, cs
                    **diagnostics)
         rows.append(row)
         if verbose:
+            if alg1 and method == 'cs':
+                print(f'Algorithm 1 N={n}: Nr={cv["n_reconstruction"]}, '
+                      f'Nv={cv["n_validation"]}, gamma_r={cv["gamma_r"]:.6g}, '
+                      f'validation residual={cv["gamma_v"]:.6g}, full gamma={delta:.6g}',
+                      flush=True)
             print(f'{method:2s} {selection:6s} N={n:5d} '
                   f'mean={mean:.9g} var={var:.9g} '
                   f'resid={row["residual_norm"]:.3g}', flush=True)
@@ -211,12 +223,22 @@ def plot_comparison(rows, ref_mean, ref_variance, fname, m):
 
 def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'results',
         cs_solver='lasso', ls_config=BASE/'configs'/'pce_ls_fitted_sample_size.json',
-        data_dir=BASE/'data'/'hw5', degree=3, cs_config=None):
+        data_dir=BASE/'data'/'hw5', degree=None, cs_config=None, log_count=False, alg1=False):
     output_dir = Path(output_dir)
     cs_only = set(methods) == {'cs'}
+    if alg1 and 'cs' not in methods:
+        raise ValueError('--alg1 requires a CS fit')
+    if degree is None:
+        degree = 2 if cs_only else 3
     if degree < 0:
         raise ValueError('degree must be nonnegative')
     y, u = load_samples(data_dir)
+    output_transform = 'log10' if log_count else 'identity'
+    if log_count:
+        if np.any(u <= 0):
+            raise ValueError('--log_count requires strictly positive counts for all paired draws')
+        u = np.log10(u)
+        print('Fitting log10(count). Reported moments and residuals are on the log10 scale.')
     ls_ns = load_ls_sample_sizes(ls_config, len(u)) if 'ls' in methods else None
     cs_ns = (load_sample_sizes(cs_config, len(u), 'CS')
              if 'cs' in methods and cs_config is not None else None)
@@ -242,7 +264,8 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
             raise ValueError(f'{method} needs {max(ns)} samples but only {len(u)} available.')
         print(f'{method} sample sizes: {ns}', flush=True)
         rows = one_curve(y, u, idx, ns, method, 'first', verbose=True, cs_solver=cs_solver,
-                         models_dir=output_dir / 'models')
+                         models_dir=output_dir / 'models', output_transform=output_transform,
+                         alg1=alg1, cv_seed=random_seed)
         if method == 'ls':
             for rep in range(random_reps):
                 # Each replicate is a single uniformly random permutation prefix.
@@ -263,7 +286,8 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
         if missing_ls_n:
             print(f'Part 2 paired first-N LS baselines: {missing_ls_n}', flush=True)
             all_rows.extend(one_curve(y, u, idx, missing_ls_n, 'ls', 'first',
-                                      verbose=True, models_dir=output_dir / 'models'))
+                                      verbose=True, models_dir=output_dir / 'models',
+                                      output_transform=output_transform))
         comparison = part2_comparison_table(all_rows, m, ref_var)
         with (output_dir/'part2_comparison.csv').open('w', newline='') as fp:
             writer = csv.DictWriter(fp, fieldnames=list(comparison[0]))
@@ -305,7 +329,8 @@ if __name__ == '__main__':
                         help='Folder containing paired y_samples/u_samples MAT or CSV files')
     parser.add_argument('--output-dir', type=Path, default=BASE/'results',
                         help='Destination for models, statistics, and plots')
-    parser.add_argument('--degree', type=int, default=3, help='Total polynomial degree (default: 3)')
+    parser.add_argument('--degree', type=int,
+                        help='Total polynomial degree (default: 2 for cs, 3 for ls or both)')
     parser.add_argument('--ls-config', type=Path,
                         default=BASE/'configs'/'pce_ls_fitted_sample_size.json',
                         help='JSON file containing LS sample_sizes (also used for random LS trials)')
@@ -313,12 +338,16 @@ if __name__ == '__main__':
                         help='JSON CS sample_sizes; omitted: N/M ratios 0.2, 0.5, 0.9')
     parser.add_argument('--cs-solver', choices=['spgl1', 'lasso'], default='lasso',
                         help='CS solver: scikit-learn Lasso by default; SPGL1 remains optional')
+    parser.add_argument('--log_count', action='store_true',
+                        help='Fit log10(count) for positive outputs (default: fit raw outputs)')
+    parser.add_argument('--alg1', action='store_true',
+                        help='Select the CS residual tolerance by Algorithm 1 cross-validation')
     args = parser.parse_args()
     requested = ('ls', 'cs') if args.method == 'both' else (args.method,)
     try:
         run(methods=requested, random_reps=args.random_reps, random_seed=args.seed,
             cs_solver=args.cs_solver, ls_config=args.ls_config,
             data_dir=args.data_dir, output_dir=args.output_dir, degree=args.degree,
-            cs_config=args.cs_config)
+            cs_config=args.cs_config, log_count=args.log_count, alg1=args.alg1)
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')

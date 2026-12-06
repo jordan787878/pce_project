@@ -12,7 +12,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from utilities import load_samples, pce_moments
+from utilities import design_matrix, load_samples, pce_moments
 
 BASE = Path(__file__).resolve().parent
 BASIS = 'orthonormal_legendre_uniform_minus1_1'
@@ -107,7 +107,7 @@ def write_evaluation(output_dir, rows, reference):
 
 
 def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
-    """Evaluate population-moment convergence; no predictions or holdout split."""
+    """Compare count-scale model moments with the full empirical reference."""
     paths = sorted(Path(models_dir).glob('pce_*_first_N*.npz'))
     if not paths:
         raise ValueError(f'No saved first-N models found in {models_dir}')
@@ -122,16 +122,29 @@ def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
     y, u = load_samples(data_dir)
     if any(model['indices'].shape[1] != y.shape[1] for _, model in models):
         raise ValueError('Model input dimension does not match the reference dataset')
-    if any(str(model.get('output_transform', 'identity')) != 'identity' for _, model in models):
-        raise ValueError('Moment comparison expects models fitted to the raw output, not transformed outputs')
     reference = population_reference(y, u)
     print(f'{len(u):,}-sample empirical reference: mean={reference["reference_mean"]:.8g}, '
           f'variance={reference["reference_variance"]:.8g}; dataset SHA256={reference["dataset_sha256"][:12]}')
     rows = []
     for path, model in models:
-        mean, variance = pce_moments(model['coefficients'])
+        transform = str(model.get('output_transform', 'identity'))
+        if transform == 'identity':
+            mean, variance = pce_moments(model['coefficients'])
+        elif transform == 'log10':
+            counts = np.empty(len(y))
+            try:
+                with np.errstate(over='raise', invalid='raise'):
+                    for start in range(0, len(y), 512):
+                        batch = slice(start, start + 512)
+                        log_counts = design_matrix(y[batch], model['indices']) @ model['coefficients']
+                        counts[batch] = np.power(10.0, log_counts)
+                    mean, variance = float(counts.mean()), float(counts.var(ddof=0))
+            except FloatingPointError as error:
+                raise ValueError(f'{path}: count-scale predictions or moments exceed numerical range') from error
+        else:
+            raise ValueError(f'{path}: unsupported output transform {transform!r}')
         m = len(model['coefficients'])
-        rows.append(dict(model=path.name, method=str(model['method']),
+        rows.append(dict(model=path.name, method=str(model['method']), output_transform=transform,
                          n=int(model['n']), m=m, n_over_m=int(model['n'])/m,
                          **moment_errors(mean, variance, reference)))
         print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}')

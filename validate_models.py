@@ -1,4 +1,4 @@
-"""Plot predicted and observed occultation counts against physical R_a."""
+"""Plot predicted and observed occultation counts across physical parameter sweeps."""
 import argparse
 from pathlib import Path
 
@@ -9,15 +9,59 @@ import numpy as np
 import pandas as pd
 
 
-def read_curve(path, value_column):
-    data = pd.read_csv(path)
-    radius = 'physical_R_a' if 'physical_R_a' in data else 'R_a'
-    if radius not in data or value_column not in data:
-        raise ValueError(f'{path} needs a physical R_a column and a {value_column} column')
-    curve = data[[radius, value_column]].astype(float).sort_values(radius)
-    if curve.empty or not np.isfinite(curve.to_numpy()).all():
-        raise ValueError(f'{path} must contain finite radius and count values')
-    return curve[radius], curve[value_column]
+def plot_sweep(prediction_paths, truth_path, labels, output, title):
+    frames = [pd.read_csv(path) for path in prediction_paths]
+    params = [key.removeprefix('physical_') for key in frames[0] if key.startswith('physical_')]
+    tables = []
+    for frame in frames:
+        tables.append(frame.rename(columns=lambda c: c.removeprefix('physical_')))
+    varying = [key for key in params if any(key in t and t[key].nunique() > 1 for t in tables)]
+    x = 'R_a' if 'R_a' in varying or not varying else varying[0]
+    groups = [key for key in varying if key != x]
+    keys = groups + [x]
+    truth = pd.read_csv(truth_path)
+    aliases = {f'y{i}': key for i, key in enumerate(params, 1)}
+    truth = truth.rename(columns=lambda c: aliases.get(c, c.removeprefix('physical_')))
+    curves = []
+    for frame, column, path in zip([truth] + tables, ['count'] + ['prediction'] * len(tables),
+                                   [truth_path] + prediction_paths):
+        missing = set(keys + [column]) - set(frame.columns)
+        if missing:
+            raise ValueError(f'{path} needs columns {sorted(missing)} to identify this sweep')
+        data = frame[keys + [column]].astype(float)
+        if data.empty or not np.isfinite(data.to_numpy()).all() or data.duplicated(keys).any():
+            raise ValueError(f'{path} needs one finite observation per unique combination of {keys}')
+        data = data.rename(columns={column: 'value'}).sort_values(keys)
+        curves.append(data)
+    if groups:
+        grid = pd.MultiIndex.from_frame(curves[0][keys])
+        for path, data in zip(prediction_paths, curves[1:]):
+            if not grid.equals(pd.MultiIndex.from_frame(data[keys])):
+                raise ValueError(f'{path} and {truth_path} have different parameter combinations')
+    settings = curves[0][groups].drop_duplicates().itertuples(index=False, name=None) if groups else [()]
+    markers = ['s', '^', 'D', 'v', 'P', 'X']
+    output.parent.mkdir(parents=True, exist_ok=True)
+    for setting in settings:
+        conditions = dict(zip(groups, setting))
+        fig, ax = plt.subplots(figsize=(7, 4.5), constrained_layout=True)
+        for i, (curve, label) in enumerate(zip(curves, ['Truth'] + labels)):
+            for key, value in conditions.items():
+                curve = curve[curve[key] == value]
+            if i == 0:
+                ax.plot(curve[x], curve.value, 'o-', color='black', label=label)
+            else:
+                ax.plot(curve[x], curve.value, linestyle='--', marker=markers[(i-1) % len(markers)],
+                        label=label)
+        caption = ', '.join(f'{key}={value:g}' for key, value in conditions.items())
+        ax.set(xlabel=r'$R_a$' if x == 'R_a' else x, ylabel='Occultations (count)',
+               title=f'{title}\n{caption}' if caption else title)
+        ax.grid(alpha=0.25)
+        ax.legend()
+        suffix = ''.join(f'_{key}_{value}' for key, value in conditions.items())
+        destination = output.with_name(output.stem + suffix + output.suffix)
+        fig.savefig(destination, dpi=200)
+        plt.close(fig)
+        print(f'Saved {destination}')
 
 
 def main():
@@ -28,7 +72,6 @@ def main():
     parser.add_argument('--output', type=Path, help='Destination plot path')
     args = parser.parse_args()
     try:
-        true_x, true_y = read_curve(args.truth, 'count')
         single = len(args.predictions) == 1
         stems = [path.stem for path in args.predictions]
         body, separator, _ = stems[0].partition('_')
@@ -38,24 +81,11 @@ def main():
         labels = [stem.removeprefix(prefix) for stem in stems]
         name = prefix + '_'.join(labels)
         output = args.output or Path('results/validation') / f'{name}_vs_truth.png'
-        output.parent.mkdir(parents=True, exist_ok=True)
-        fig, ax = plt.subplots(figsize=(7, 4.5), constrained_layout=True)
-        ax.plot(true_x, true_y, 'o-', color='black', label='Truth')
-        markers = ['s', '^', 'D', 'v', 'P', 'X']
-        for i, path in enumerate(args.predictions):
-            pred_x, pred_y = read_curve(path, 'prediction')
-            ax.plot(pred_x, pred_y, linestyle='--', marker=markers[i % len(markers)],
-                    label=labels[i])
         title = name if single else 'Predicted and observed occultations'
         if prefix:
             asteroid = body[:1].upper() + body[1:]
             title = f'Predicted and observed occultations for {asteroid}'
-        ax.set(xlabel=r'$R_a$', ylabel='Occultations (count)', title=title)
-        ax.grid(alpha=0.25)
-        ax.legend()
-        fig.savefig(output, dpi=200)
-        plt.close(fig)
-        print(f'Saved {output}')
+        plot_sweep(args.predictions, args.truth, labels, output, title)
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')
 
