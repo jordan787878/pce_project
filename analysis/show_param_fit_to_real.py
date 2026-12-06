@@ -30,6 +30,13 @@ def compare(real, params, anim: str = None, duration: float = 8, fps: int = 50, 
     actor = pl.add_mesh(real, scalars='distance', cmap='managua_r', smooth_shading=True,
                             clim=clim, show_scalar_bar=False)
 
+    guh = pv.to_trimesh(real, triangulate=True)
+    distances = np.linalg.norm(guh.vertices - guh.center_mass, axis=1)
+    max_radius = distances.max()
+    sphere = trm.creation.icosphere(subdivisions=3, radius=max_radius)
+    sphere.apply_translation(guh.center_mass)
+    pl.add_mesh(pv.wrap(sphere), opacity = 0.5, color = 'blue')
+
     pl.subplot(0, 1)
     pl.add_mesh(model, color='lightgray', smooth_shading=True)
 
@@ -150,8 +157,8 @@ arro_params = body_mesh(b_A = 19.9 / 20.6, c_A = 9.4 / 20.6,
                         tau = 0.0, eps1 = 1.0,
                         scale = 20600 / 2)    # Wenu semi-major axis [m]
 
-# arro_comp = compare(arro_real, arro_params)
-# arro_comp.show()
+arro_comp = compare(arro_real, arro_params)
+arro_comp.show()
 
 # endregion
 
@@ -164,8 +171,8 @@ arro_params = body_mesh(b_A = 19.9 / 20.6, c_A = 9.4 / 20.6,
 
 # bennu_comp = compare(bennu_real, benn_params, 
 #                      anim = 'results/parameter_fits/bennu_fit_orbit.gif')
-bennu_comp = compare(bennu_real, bennu_params)
-bennu_comp.show()
+# bennu_comp = compare(bennu_real, bennu_params)
+# bennu_comp.show()
 
 # itok_comp = compare(itok_real, itok_params, 
 #                      anim = 'results/parameter_fits/itok_fit_orbit.gif',
