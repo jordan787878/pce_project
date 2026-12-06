@@ -120,25 +120,37 @@ python predict_models.py \
 ```
 
 ### Validation against the truth
+Validate one prediction
 ```bash
 python validate_models.py \
   --predictions results/predictions/arrokoth_lsN684.csv \
   --truth data/project/occultations/arrokoth_true_rates.csv
 ```
+Validate multiple predictions
+```bash
+python validate_models.py \
+  --predictions results/predictions/arrokoth_lsN684.csv \
+                results/predictions/arrokoth_gpN684.csv \
+  --truth data/project/occultations/arrokoth_true_rates.csv \
+  --output results/validation/arrokoth_ls_gp_N684_vs_truth.png
+```
 
 ### Gaussian process prediction
+Build GP models
 ```bash
 python gp_model.py fit \
   --data-dir data/new \
   --ls-config configs/pce_ls_fitted_sample_size.json \
   --output-dir results/models_gp/models
 ```
+Evaluate GP models
 ```bash
 python gp_model.py evaluate \
   --models-dir results/models_gp/models \
   --ls-config configs/pce_ls_fitted_sample_size.json \
   --output-dir results/evaluation_gp
 ```
+Make prediction using a GP model
 ```bash
 python gp_model.py predict \
   --model results/models_gp/models/gpN684.joblib \

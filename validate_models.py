@@ -22,19 +22,26 @@ def read_curve(path, value_column):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--predictions', type=Path, required=True)
+    parser.add_argument('--predictions', type=Path, nargs='+', action='extend', required=True,
+                        help='One or more model prediction CSV files')
     parser.add_argument('--truth', type=Path, required=True)
     parser.add_argument('--output', type=Path, help='Destination plot path')
     args = parser.parse_args()
     try:
-        pred_x, pred_y = read_curve(args.predictions, 'prediction')
         true_x, true_y = read_curve(args.truth, 'count')
-        output = args.output or Path('results/validation') / f'{args.predictions.stem}_vs_truth.png'
+        single = len(args.predictions) == 1
+        name = args.predictions[0].stem if single else f'{args.truth.stem}_model_comparison'
+        output = args.output or Path('results/validation') / f'{name}_vs_truth.png'
         output.parent.mkdir(parents=True, exist_ok=True)
         fig, ax = plt.subplots(figsize=(7, 4.5), constrained_layout=True)
         ax.plot(true_x, true_y, 'o-', color='black', label='Truth')
-        ax.plot(pred_x, pred_y, 's--', color='tab:blue', label='Model prediction')
-        ax.set(xlabel=r'$R_a$', ylabel='Occultations (count)', title=args.predictions.stem)
+        markers = ['s', '^', 'D', 'v', 'P', 'X']
+        for i, path in enumerate(args.predictions):
+            pred_x, pred_y = read_curve(path, 'prediction')
+            ax.plot(pred_x, pred_y, linestyle='--', marker=markers[i % len(markers)],
+                    label=path.stem)
+        title = name if single else 'Predicted and observed occultations'
+        ax.set(xlabel=r'$R_a$', ylabel='Occultations (count)', title=title)
         ax.grid(alpha=0.25)
         ax.legend()
         fig.savefig(output, dpi=200)
