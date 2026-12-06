@@ -7,7 +7,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LogNorm
 from utilities.sensitivity import sobol_indices, sliced_sobol_indices
 
 BASE = Path(__file__).resolve().parent
@@ -20,7 +19,7 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=8, log_y=True):
+def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=6, log_y=True):
     """Analyze one model; slice_dim uses the user-facing one-based input number."""
     model_path, output_dir = Path(model_path), Path(output_dir)
     with np.load(model_path, allow_pickle=False) as model:
@@ -65,34 +64,41 @@ def analyze_model(model_path, output_dir, slice_dim=None, slice_points=101, top=
                   [(f'y{slice_dim}', value, labels[k], sliced['first_order'][i, j],
                     sliced['total_order'][i, j], sliced['mean'][i], sliced['variance'][i])
                    for i, value in enumerate(sliced['values']) for j, k in enumerate(remaining)])
-        fig, axes = plt.subplots(1, 2, figsize=(13, 5.5), constrained_layout=True)
+        fig, axis = plt.subplots(figsize=(9, 5.5), constrained_layout=True)
         order = np.argsort(-np.nan_to_num(global_result['total_order'][remaining], nan=-1))[:top]
-        for j in order:
-            axes[0].plot(sliced['values'], sliced['total_order'][:, j],
-                         label=labels[remaining[j]], linewidth=2, antialiased=True,
-                         solid_capstyle='round', solid_joinstyle='round')
-        axes[0].set(xlabel=f'Fixed y{slice_dim} (standardized)', ylabel="Total Sobol' index",
-                    title=f'Top {len(order)} remaining inputs by global total index')
+        highlighted = set(order.tolist())
+        # Draw other inputs first so the dominant curves remain visible above them.
+        for j in range(len(remaining)):
+            if j not in highlighted:
+                values = sliced['total_order'][:, j]
+                if log_y:
+                    values = np.where(values > 0, values, np.nan)
+                axis.plot(sliced['values'], values, color='black', linewidth=1,
+                          alpha=0.5, label='_nolegend_', antialiased=True, zorder=1)
+        for color_index, j in enumerate(order):
+            values = sliced['total_order'][:, j]
+            if log_y:
+                values = np.where(values > 0, values, np.nan)
+            axis.plot(sliced['values'], values, color=f'C{color_index % 10}',
+                      label=labels[remaining[j]], linewidth=2, antialiased=True,
+                      solid_capstyle='round', solid_joinstyle='round', zorder=3)
+        axis.set(xlabel=f'Fixed y{slice_dim} (standardized)', ylabel="Total Sobol' index",
+                 title=f'{model_path.stem}: sensitivity along y{slice_dim} slices')
         if log_y:
-            axes[0].set_yscale('log')
-            axes[0].set_ylim(1e-3, 1)
+            axis.set_yscale('log')
+            positive = sliced['total_order'][np.isfinite(sliced['total_order'])
+                                               & (sliced['total_order'] > 0)]
+            lower = min(1e-3, float(positive.min())*0.8) if positive.size else 1e-3
+            axis.set_ylim(max(np.finfo(float).tiny, lower), 1.05)
         else:
-            axes[0].set_ylim(0, 1.05)
-        axes[0].grid(alpha=0.25)
-        axes[0].legend(ncol=2, fontsize=8)
-        heatmap = axes[1].imshow(np.ma.masked_invalid(sliced['total_order'].T), origin='lower',
-                                 aspect='auto', extent=(-1, 1, -0.5, len(remaining)-0.5),
-                                 interpolation='nearest', cmap='viridis',
-                                 norm=LogNorm(vmin=1e-3, vmax=1) if log_y else None,
-                                 vmin=None if log_y else 0, vmax=None if log_y else 1)
-        axes[1].set(yticks=np.arange(len(remaining)),
-                    yticklabels=[labels[k] for k in remaining],
-                    xlabel=f'Fixed y{slice_dim} (standardized)', title='All remaining inputs')
-        fig.colorbar(heatmap, ax=axes[1], label="Total Sobol' index")
-        fig.suptitle(f'{model_path.stem}: sensitivity along y{slice_dim} slices')
-        fig.get_layout_engine().set(rect=(0, 0.05, 1, 0.95))
-        fig.text(0.5, 0.01, 'The fixed input has no index on its slice. '
-                 'Zero-variance slices have undefined indices (gaps).', ha='center', fontsize=8)
+            axis.set_ylim(0, 1.05)
+        axis.grid(alpha=0.25)
+        axis.legend(ncol=2, fontsize=9, title=f'Top {len(order)} inputs (global total index)')
+        fig.get_layout_engine().set(rect=(0, 0.09, 1, 0.91))
+        fig.text(0.5, 0.01,
+                 'Other inputs: black lines. The fixed input is excluded.\n'
+                 'Zero-variance slices have undefined indices; zero indices are omitted on the log scale.',
+                 ha='center', fontsize=8)
         fig.savefig(output_dir / f'sliced_y{slice_dim}.png', dpi=200)
         plt.close(fig)
     print(f'{model_path.name}: variance={global_result["variance"]:.8g}; saved to {output_dir}')
@@ -107,7 +113,8 @@ def main():
     parser.add_argument('--slice-dim', type=int, help='Fix this input number (1-based); omitted: global only')
     parser.add_argument('--slice-points', type=int, default=101,
                         help='Exact slice evaluations for smooth curves (default: 101)')
-    parser.add_argument('--top', type=int, default=8, help='Number of inputs in the slice line plot')
+    parser.add_argument('--top', type=int, default=6,
+                        help='Number of dominant inputs shown in color and legend; others black (default: 6)')
     args = parser.parse_args()
     paths = args.model if args.model else sorted(args.models_dir.glob('*.npz'))
     if not paths:

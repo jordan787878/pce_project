@@ -6,6 +6,30 @@ full-rank overdetermined least squares, but we use QR for stability.
 """
 import numpy as np
 from scipy.linalg import lstsq
+from scipy.sparse.linalg import LinearOperator
+
+
+class _RealMatrixOperator(LinearOperator):
+    """Real matrix operator compatible with SPGL1 0.0.3 and NumPy 2.
+
+    SPGL1 calls np.isreal(A).all() on a LinearOperator. NumPy can return
+    a Python bool for an abstract operator, which has no .all() method.
+    The scalar array representation supplies the real dtype for that check;
+    matrix-vector products still use the complete original matrix.
+    """
+
+    def __init__(self, matrix):
+        self.matrix = np.asarray(matrix, dtype=float)
+        super().__init__(dtype=self.matrix.dtype, shape=self.matrix.shape)
+
+    def _matvec(self, vector):
+        return self.matrix @ vector
+
+    def _rmatvec(self, vector):
+        return self.matrix.T @ vector
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array(0.0, dtype=dtype or self.dtype)
 
 
 def least_squares_fit(psi: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, int]:
@@ -31,7 +55,7 @@ def pce_moments(coeffs: np.ndarray) -> tuple[float, float]:
 
 def compressed_sensing_fit(
     psi: np.ndarray, u: np.ndarray, relative_sigma: float = 0.005,
-    max_iterations: int = 6000, verbosity: int = 0, solver: str = 'spgl1'
+    max_iterations: int = 100000, verbosity: int = 0, solver: str = 'spgl1'
 ) -> tuple[np.ndarray, float, dict]:
     """SPGL1 basis-pursuit denoise: min ||c||_1 s.t. ||Psi*c-u||_2 <= delta.
 
@@ -50,15 +74,29 @@ def compressed_sensing_fit(
             'Part 1 runs without this optional package.'
         ) from exc
     u = np.asarray(u, dtype=float).reshape(-1)
-    delta = relative_sigma * np.linalg.norm(u)
+    response_scale = float(np.linalg.norm(u))
+    delta = relative_sigma * response_scale
+    if response_scale == 0:
+        return np.zeros(np.shape(psi)[1]), 0.0, dict(delta=0.0, residual_norm=0.0)
+    # BPDN is homogeneous: scale the response and tolerance together, then
+    # restore coefficient units. Large raw counts otherwise impair line search.
     coeffs, residual, gradient, info = spg_bpdn(
-        np.asarray(psi, dtype=float), u, delta,
+        _RealMatrixOperator(psi), u / response_scale, relative_sigma,
         iter_lim=max_iterations, verbosity=verbosity,
-        opt_tol=1e-9, bp_tol=1e-9
+        opt_tol=1e-6, bp_tol=1e-6, step_max=1.0
     )
+    coeffs = coeffs * response_scale
+    residual = residual * response_scale
     info = dict(info)
+    info['response_scale'] = response_scale
     info['delta'] = float(delta)
     info['residual_norm'] = float(np.linalg.norm(residual))
+    if info['residual_norm'] > delta * 1.001 + 1e-10 * response_scale:
+        raise RuntimeError(
+            f'SPGL1 did not meet the residual tolerance: '
+            f'{info["residual_norm"]:.6g} > {delta:.6g}; '
+            f'status={info.get("stat")}, iterations={info.get("niters")}'
+        )
     return coeffs, float(delta), info
 
 
@@ -76,8 +114,16 @@ def _lasso_bpdn(psi: np.ndarray, u: np.ndarray, relative_sigma: float):
     target = float(relative_sigma)
     b_scaled = b / bn
     alpha0 = float(np.max(np.abs(a.T @ b_scaled)) / len(b))
-    model = Lasso(fit_intercept=False, max_iter=40000, tol=2e-9,
-                  warm_start=True, selection='cyclic')
+    # model = Lasso(fit_intercept=False, max_iter=40000, tol=2e-9,
+    #               warm_start=True, selection='cyclic')
+    model = Lasso(
+        fit_intercept=False,
+        max_iter=200000,
+        tol=1e-7,
+        warm_start=True,
+        selection='random',
+        random_state=0,
+    )
 
     def at(alpha):
         model.set_params(alpha=alpha)

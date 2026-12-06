@@ -23,9 +23,14 @@ Outputs (in <out_dir>, named by fit settings, e.g. tag = p2_log_aug):
 """
 from __future__ import annotations
 
-import itertools
 import json
 from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# Direct execution puts analysis/, rather than the project root, on sys.path.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import numpy as np
 import pandas as pd
@@ -33,7 +38,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-from utilities import total_degree_indices, design_matrix, compressed_sensing_fit, pce_moments
+from utilities import augmented_indices, design_matrix, compressed_sensing_fit, pce_moments
 
 
 # ---------------------------------------------------------------------------
@@ -93,45 +98,6 @@ def split(n, n_valid):
 # ---------------------------------------------------------------------------
 # PCE
 # ---------------------------------------------------------------------------
-
-def augmented_indices(names, p, high=None, cross_total=None):
-    """Total-degree basis enriched with high-degree terms in selected inputs.
-
-    Starts from all multi-indices of total degree <= p, then adds univariate
-    terms up to high[name] in each selected input and the pairwise products of
-    those terms up to total degree cross_total. This captures strongly
-    nonlinear dependence on a few inputs (e.g. a count that scales like a power
-    of R/a) without the full growth of a higher total degree in every input.
-
-    Args:
-        names (list[str]): Input names, length d.
-        p (int): Total degree of the base set.
-        high (dict[str, int], optional): Maximum univariate degree for selected
-            inputs, e.g. {'R_a': 8, 'T_P': 6}. Defaults to None (base set only).
-        cross_total (int, optional): Maximum total degree of products between
-            the selected inputs. Defaults to the largest value in high.
-
-    Returns:
-        np.ndarray: Multi-indices, shape (M, d), constant term first.
-    """
-    d = len(names)
-    idx = {tuple(a) for a in np.asarray(total_degree_indices(d, p))}
-    high = high or {}
-    ks = [names.index(n) for n in high]
-    cross_total = cross_total or (max(high.values()) if high else p)
-    for n, k in zip(high, ks):
-        for j in range(1, high[n] + 1):
-            a = [0] * d
-            a[k] = j
-            idx.add(tuple(a))
-    for (n1, k1), (n2, k2) in itertools.combinations(zip(high, ks), 2):
-        for j1 in range(1, high[n1] + 1):
-            for j2 in range(1, high[n2] + 1):
-                if j1 + j2 <= cross_total:
-                    a = [0] * d
-                    a[k1], a[k2] = j1, j2
-                    idx.add(tuple(a))
-    return np.array(sorted(idx, key=lambda a: (sum(a), tuple(-np.array(a)))))
 
 def sobol_indices(c, indices, names):
     """First-order and total Sobol indices from orthonormal PCE coefficients.
@@ -317,8 +283,8 @@ def run(draw_dir, occ_dir, out_dir, p=2, n_valid=0.2, solver='spgl1',
 
 
 if __name__ == '__main__':
-    run(draw_dir='/Users/zael5647/pce_project/data/project/meshes/generated',
-        occ_dir='/Users/zael5647/pce_project/data/project/occultations',
-        out_dir='/Users/zael5647/pce_project/data/project/pce',
+    run(draw_dir=PROJECT_ROOT / 'data/project/meshes/generated',
+        occ_dir=PROJECT_ROOT / 'data/project/occultations',
+        out_dir=PROJECT_ROOT / 'data/project/pce',
         p=2, n_valid=0.2, log_output=True, high={'R_a': 8, 'T_P': 6},   # ennriched apparent size and spin ratios
         convergence=[200, 400, 600, 775])

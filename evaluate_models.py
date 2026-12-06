@@ -1,8 +1,10 @@
-"""Evaluate saved first-N PCE models without fitting them again."""
+"""Compare saved PCE means and variances with full-data empirical moments."""
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import json
 from pathlib import Path
 
 import matplotlib
@@ -10,7 +12,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from utilities import design_matrix, load_samples, pce_moments
+from utilities import load_samples, pce_moments
 
 BASE = Path(__file__).resolve().parent
 BASIS = 'orthonormal_legendre_uniform_minus1_1'
@@ -22,7 +24,7 @@ def load_model(path):
     if str(model['basis']) != BASIS or str(model['selection']) != 'first':
         raise ValueError(f'{path}: expected a first-N orthonormal Legendre model')
     c, idx = model['coefficients'], model['indices']
-    if (c.ndim != 1 or idx.ndim != 2 or len(c) != len(idx)
+    if (c.ndim != 1 or not len(c) or idx.ndim != 2 or len(c) != len(idx)
             or not np.all(np.isfinite(c)) or not np.all(np.isfinite(idx))
             or np.any(idx < 0) or not np.all(idx == np.floor(idx))):
         raise ValueError(f'{path}: invalid coefficients or polynomial indices')
@@ -33,74 +35,73 @@ def load_model(path):
     return model
 
 
-def predict(y, coefficients, indices, batch_size=512):
-    """Keep design-matrix memory bounded when evaluating many input rows."""
-    if batch_size < 1:
-        raise ValueError('batch_size must be positive')
-    result = np.empty(len(y))
-    for start in range(0, len(y), batch_size):
-        stop = start + batch_size
-        result[start:stop] = design_matrix(y[start:stop], indices) @ coefficients
-    return result
+
+def dataset_fingerprint(y, u):
+    """Fingerprint ordered input/output values, independent of file paths."""
+    digest = hashlib.sha256()
+    for values in (y, u):
+        array = np.asarray(values, dtype='<f8', order='C')
+        digest.update(str(array.shape).encode('ascii'))
+        digest.update(array.tobytes())
+    return digest.hexdigest()
 
 
-def error_metrics(truth, predictions):
-    residual = predictions - truth
-    mse = float(np.mean(residual ** 2))
-    norm = float(np.linalg.norm(truth))
-    centered_norm_sq = float(np.sum((truth - np.mean(truth)) ** 2))
-    return dict(
-        rmse=float(np.sqrt(mse)),
-        mae=float(np.mean(np.abs(residual))),
-        relative_l2=float(np.linalg.norm(residual) / norm) if norm else float('nan'),
-        r2=1.0 - float(np.sum(residual ** 2)) / centered_norm_sq
-        if centered_norm_sq else float('nan'),
-    )
+def reference_data_dir(config_path):
+    """Resolve the common reference dataset without reading other model folders."""
+    config_path = Path(config_path).resolve()
+    with config_path.open() as stream:
+        config = json.load(stream)
+    if (not isinstance(config, dict) or set(config) != {'data_dir'}
+            or not isinstance(config['data_dir'], str) or not config['data_dir']):
+        raise ValueError('Evaluation config must contain only a data_dir path')
+    return (config_path.parent / config['data_dir']).resolve()
 
 
-def evaluate(models_dir, data_dir, output_dir, batch_size=512):
+def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
+    """Evaluate population-moment convergence; no predictions or holdout split."""
     paths = sorted(Path(models_dir).glob('pce_*_first_N*.npz'))
     if not paths:
         raise ValueError(f'No saved first-N models found in {models_dir}')
     models = [(path, load_model(path)) for path in paths]
+    if evaluation_config is not None:
+        shared_data_dir = reference_data_dir(evaluation_config)
+        if data_dir is not None and Path(data_dir).resolve() != shared_data_dir:
+            raise ValueError('--data-dir differs from the reference dataset in the evaluation config')
+        data_dir = shared_data_dir
+    if data_dir is None:
+        raise ValueError('Specify data_dir or an evaluation_config with the reference dataset')
     y, u = load_samples(data_dir)
-    # All models share the same holdout, disjoint from every first-N fit.
-    holdout_start = max(int(model['n']) for _, model in models)
-    if holdout_start >= len(u):
-        raise ValueError('No common holdout remains after the largest training N')
+    if any(model['indices'].shape[1] != y.shape[1] for _, model in models):
+        raise ValueError('Model input dimension does not match the reference dataset')
+    if any(str(model.get('output_transform', 'identity')) != 'identity' for _, model in models):
+        raise ValueError('Moment comparison expects models fitted to the raw output, not transformed outputs')
+    ref_mean, ref_var = float(np.mean(u)), float(np.var(u, ddof=0))
+    fingerprint = dataset_fingerprint(y, u)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    ref_mean, ref_var = float(np.mean(u)), float(np.var(u))
-    truth = u[holdout_start:]
+    reference = dict(dataset_sha256=fingerprint, reference_sample_count=len(u),
+                     reference_mean=ref_mean, reference_variance=ref_var,
+                     variance_ddof=0, reference_type='empirical Monte Carlo')
+    with (output_dir / 'reference.json').open('w') as stream:
+        json.dump(reference, stream, indent=2)
+        stream.write('\n')
+    print(f'{len(u):,}-sample empirical reference: mean={ref_mean:.8g}, '
+          f'variance={ref_var:.8g}; dataset SHA256={fingerprint[:12]}')
     rows = []
     for path, model in models:
-        c, indices = model['coefficients'], model['indices']
-        predictions = predict(y[holdout_start:], c, indices, batch_size)
-        mean, variance = pce_moments(c)
-        row = dict(model=path.name, method=str(model['method']),
-                   n=int(model['n']), m=len(c), n_over_m=int(model['n']) / len(c),
-                   mean=mean, variance=variance,
-                   reference_mean=ref_mean, reference_variance=ref_var,
-                   mean_error=mean-ref_mean, variance_error=variance-ref_var,
-                   holdout_start_index=holdout_start, holdout_count=len(truth),
-                   **error_metrics(truth, predictions))
-        rows.append(row)
-        # Subsample only the visualization; metrics use every holdout row.
-        shown = np.linspace(0, len(truth)-1, min(3000, len(truth)), dtype=int)
-        fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), constrained_layout=True)
-        axes[0].scatter(truth[shown], predictions[shown], s=8, alpha=0.3)
-        lo = min(float(truth.min()), float(predictions.min()))
-        hi = max(float(truth.max()), float(predictions.max()))
-        axes[0].plot([lo, hi], [lo, hi], '--', color='gray')
-        axes[0].set(xlabel='Observed u', ylabel='PCE prediction', title='Common holdout')
-        axes[1].hist(predictions-truth, bins=60)
-        axes[1].set(xlabel='Prediction minus observed u', ylabel='Count', title='Holdout residuals')
-        fig.suptitle(f'{path.stem}: RMSE={row["rmse"]:.4g}, R²={row["r2"]:.4g}')
-        fig.savefig(output_dir / f'{path.stem}_predictions.png', dpi=200)
-        plt.close(fig)
-        print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}, '
-              f'holdout RMSE={row["rmse"]:.6g}, R²={row["r2"]:.6g}')
-
+        mean, variance = pce_moments(model['coefficients'])
+        m = len(model['coefficients'])
+        rows.append(dict(model=path.name, method=str(model['method']),
+                         n=int(model['n']), m=m, n_over_m=int(model['n'])/m,
+                         mean=mean, variance=variance,
+                         reference_mean=ref_mean, reference_variance=ref_var,
+                         reference_sample_count=len(u), dataset_sha256=fingerprint,
+                         mean_error=mean-ref_mean, variance_error=variance-ref_var,
+                         mean_relative_error=abs(mean-ref_mean)/abs(ref_mean)
+                         if ref_mean else float('nan'),
+                         variance_relative_error=abs(variance-ref_var)/abs(ref_var)
+                         if ref_var else float('nan')))
+        print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}')
     rows.sort(key=lambda row: (row['method'], row['n']))
     with (output_dir / 'evaluation.csv').open('w', newline='') as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
@@ -121,49 +122,22 @@ def evaluate(models_dir, data_dir, output_dir, batch_size=512):
         fig.suptitle(f'Saved {method.upper()} models: mean and variance')
         fig.savefig(output_dir / f'{method}_convergence.png', dpi=200)
         plt.close(fig)
-
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), constrained_layout=True)
-    for method in sorted({row['method'] for row in rows}):
-        selected = [row for row in rows if row['method'] == method]
-        for axis, field in zip(axes, ('relative_l2', 'r2')):
-            axis.plot([row['n_over_m'] for row in selected],
-                      [row[field] for row in selected], 'o-', label=method.upper())
-    for axis, label in zip(axes, ('Relative L2 error', 'R²')):
-        axis.set(xlabel='N / M', ylabel=label)
-        axis.grid(alpha=0.25)
-        axis.legend()
-    axes[1].axhline(1.0, color='tab:green', linestyle='--', linewidth=1.3,
-                   label='R² = 1: perfect predictions')
-    axes[1].legend(loc='upper left', fontsize=8)
-    axes[1].text(
-        0.97, 0.06,
-        'R²: coefficient of determination\n'
-        '1 = perfect predictions\n'
-        '0 = same squared error as predicting the holdout mean\n'
-        '< 0 = worse than that baseline\n'
-        'Approaching 1 as N grows indicates\n'
-        'improving holdout predictions.',
-        transform=axes[1].transAxes, ha='right', va='bottom', fontsize=8,
-        bbox=dict(boxstyle='round,pad=0.5', facecolor='white',
-                  edgecolor='0.75', alpha=0.95),
-    )
-    fig.suptitle(f'Common holdout: {len(truth):,} rows after the first {holdout_start:,}')
-    fig.savefig(output_dir / 'holdout_errors.png', dpi=200)
-    plt.close(fig)
-    print(f'Saved evaluation to {output_dir}')
+    print(f'Saved moment evaluation to {output_dir}')
     return rows
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--models-dir', type=Path, default=BASE / 'results/models')
-    parser.add_argument('--data-dir', type=Path, default=BASE / 'data')
+    parser.add_argument('--data-dir', type=Path,
+                        help='Must match the reference data_dir in the evaluation config')
+    parser.add_argument('--evaluation-config', type=Path,
+                        default=BASE / 'configs/pce_evaluation.json',
+                        help='Shared reference dataset for mean and variance comparisons')
     parser.add_argument('--output-dir', type=Path, default=BASE / 'results/evaluation')
-    parser.add_argument('--batch-size', type=int, default=512)
     args = parser.parse_args()
-    if args.batch_size < 1:
-        parser.error('--batch-size must be positive')
     try:
-        evaluate(args.models_dir, args.data_dir, args.output_dir, args.batch_size)
-    except ValueError as error:
+        evaluate(args.models_dir, args.data_dir, args.output_dir,
+                 evaluation_config=args.evaluation_config)
+    except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f'{error}\n')
