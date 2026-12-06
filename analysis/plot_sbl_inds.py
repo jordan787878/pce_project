@@ -172,9 +172,7 @@ def plot(tables, fname, n_highlight=6, ylim=(1e-3, 1.0)):
         for side in ('left', 'bottom'):
             ax.spines[side].set_color('#c2c2c2')
 
-    # One legend for all panels, in highlight order, so an input that appears
-    # only in some panels (e.g. a fixed input missing from its own panel) is
-    # still listed.
+    
     handles = [plt.Line2D([], [], color=style[n][0], ls=style[n][1], lw=2.0) for n in top]
     labels = [LABELS.get(n, n) for n in top]
     handles.append(plt.Line2D([], [], color=OTHER, lw=0.9))
@@ -199,17 +197,24 @@ def run(pce_dir, draw_dir, tag='p2_log_aug', fixed=('R_a', 'T_P'), n_points=60):
     Returns:
         dict[str, pd.DataFrame]: The conditional index tables.
     """
+    if isinstance(fixed, str):
+        fixed = (fixed,)
     pce_dir = Path(pce_dir)
     tables = {}
     for name in fixed:
         tables[name] = conditional_sobol(pce_dir / f'pce_{tag}.npz',
                                          Path(draw_dir) / 'design.json', name, n_points)
         tables[name].to_csv(pce_dir / f'conditional_sobol_{tag}_{name}.csv')
-    plot(tables, pce_dir / f'conditional_sobol_{tag}.png')
+    plot(tables, f'data/project/pce/inds/fixed_{str(fixed)}.png')
     return tables
 
 
-if __name__ == '__main__':
-    run(pce_dir='/Users/zael5647/pce_project/data/project/pce',
-        draw_dir='/Users/zael5647/pce_project/data/project/meshes/generated',
-        tag='p2_log_aug', fixed=('R_a', 'T_P'))
+# region Plot
+## hold R/a
+# run(pce_dir='/Users/zael5647/pce_project/data/project/pce',
+#     draw_dir='/Users/zael5647/pce_project/data/project/meshes/generated',
+#     tag='p2_log_aug', fixed='R_a')
+
+run(pce_dir='/Users/zael5647/pce_project/data/project/pce',
+    draw_dir='/Users/zael5647/pce_project/data/project/meshes/generated',
+    tag='p2_log_aug', fixed='T_P')

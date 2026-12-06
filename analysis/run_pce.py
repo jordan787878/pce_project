@@ -269,22 +269,33 @@ def run(draw_dir, occ_dir, out_dir, p=2, n_valid=0.2, solver='spgl1',
                f'variance explained {1 - err**2:.1%})')
 
     if convergence:
+        # Each first-N model is also saved in the homework format
+        # (models_<tag>/pce_cs_first_N<n>.npz) for evaluate_saved_pce.py. The
+        # full training set is always included as the largest N.
+        models_dir = out_dir / f'models_{tag}'
+        models_dir.mkdir(exist_ok=True)
+        sizes = sorted({n for n in convergence if n < len(tr)} | {len(tr)})
         rows = []
-        for n in sorted(n for n in convergence if n <= len(tr)):
-            cn, dn = fit(xi[tr[:n]], u[tr[:n]], idx, solver, debias)
+        for n in sizes:
+            cn, dn = (c, delta) if n == len(tr) else fit(xi[tr[:n]], u[tr[:n]], idx,
+                                                          solver, debias)
             sn = sobol_indices(cn, idx, names)['total']
             rows.append(dict(n_train=n, validation_unexplained=unexplained_fraction(
                 xi[va], u[va], cn, idx), delta=dn, **sn.to_dict()))
             print(f'N={n:5d}: RMS error / spread {rows[-1]["validation_unexplained"]:.3f}',
                   flush=True)
+            np.savez_compressed(models_dir / f'pce_cs_first_N{n}.npz',
+                                coefficients=cn, indices=idx, names=np.array(names),
+                                n=n, method='cs', selection='first', delta=dn,
+                                output=label, basis='orthonormal_legendre_uniform_minus1_1')
         pd.DataFrame(rows).to_csv(out_dir / f'convergence_{tag}.csv', index=False)
 
     return c, sobol, summary
 
 
 if __name__ == '__main__':
-    run(draw_dir=PROJECT_ROOT / 'data/project/meshes/generated',
-        occ_dir=PROJECT_ROOT / 'data/project/occultations',
-        out_dir=PROJECT_ROOT / 'data/project/pce',
-        p=2, n_valid=0.2, log_output=True, high={'R_a': 8, 'T_P': 6},   # ennriched apparent size and spin ratios
+    run(draw_dir='/Users/zael5647/pce_project/data/project/meshes/generated',
+        occ_dir='/Users/zael5647/pce_project/data/project/occultations',
+        out_dir='/Users/zael5647/pce_project/data/project/pce',
+        p=2, n_valid=0.2, log_output=True, high={'R_a': 8, 'T_P': 6},
         convergence=[200, 400, 600, 775])
