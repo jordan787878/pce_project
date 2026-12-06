@@ -111,6 +111,8 @@ def _lasso_bpdn(psi: np.ndarray, u: np.ndarray, relative_sigma: float):
     a = np.asarray(psi, dtype=np.float64)
     b = np.asarray(u, dtype=np.float64).ravel()
     bn = float(np.linalg.norm(b))
+    if bn == 0:
+        return np.zeros(a.shape[1]), 0.0, dict(delta=0.0, residual_norm=0.0, iterations=0)
     target = float(relative_sigma)
     b_scaled = b / bn
     alpha0 = float(np.max(np.abs(a.T @ b_scaled)) / len(b))
@@ -161,3 +163,54 @@ def _lasso_bpdn(psi: np.ndarray, u: np.ndarray, relative_sigma: float):
         alpha=float(lo), solver='sklearn Lasso (BPDN dual; not SPGL1)',
         iterations=int(model.n_iter_)
     )
+
+
+def algorithm1_fit(psi, u, solver, seed):
+    """Select an absolute BPDN bound using Algorithm 1 of refs/sensitivity_analysis.pdf."""
+    n = len(u)
+    if n < 2:
+        raise ValueError('Algorithm 1 needs at least two samples')
+    nv = max(1, round(0.1 * n))
+    order = np.random.default_rng(seed).permutation(n)
+    valid, recon = order[:nv], order[nv:]
+    ar, br = psi[recon], u[recon]
+    av, bv = psi[valid], u[valid]
+    norm_r = np.linalg.norm(br)
+    norm_full = np.linalg.norm(u)
+
+    def solve(a, b, bound, scale):
+        if bound >= scale:
+            return np.zeros(a.shape[1])
+        coeff, _, info = compressed_sensing_fit(a, b, solver=solver, relative_sigma=bound / scale)
+        residual = np.linalg.norm(a @ coeff - b)
+        if not np.isfinite(residual) or residual > bound * 1.001 + 1e-10 * scale:
+            raise RuntimeError(f'residual {residual:g} exceeds bound {bound:g}')
+        if solver == 'spgl1' and info.get('stat') not in (1, 2):
+            raise RuntimeError(f'SPGL1 stopped with status {info.get("stat")}')
+        return coeff
+
+    # The paper leaves the grid to the practitioner. Include the legacy 0.5%
+    # target, as well as the zero-coefficient solution at the upper endpoint.
+    fractions = np.unique(np.append(np.geomspace(1e-4, 1.0, 17), 0.005))
+    least_squares, _ = least_squares_fit(ar, br)
+    floor = np.linalg.norm(ar @ least_squares - br)
+    scores = []
+    for gamma_r in np.unique(fractions * norm_r):
+        if gamma_r + 1e-10 * norm_r < floor:
+            continue
+        try:
+            coeff = solve(ar, br, gamma_r, norm_r)
+        except RuntimeError as error:
+            print(f'Algorithm 1 N={n}: skipping gamma_r={gamma_r:g} ({error})', flush=True)
+            continue
+        scores.append((np.linalg.norm(av @ coeff - bv), gamma_r))
+    if not scores:
+        raise RuntimeError(f'Algorithm 1 N={n}: no reconstruction candidate succeeded')
+    gamma_v, gamma_r = min(scores)
+    gamma = np.sqrt(n / len(recon)) * gamma_r
+    try:
+        coeff = solve(psi, u, gamma, norm_full)
+    except RuntimeError as error:
+        raise RuntimeError(f'Algorithm 1 N={n}: final fit at selected gamma={gamma:g} failed: {error}') from error
+    return coeff, gamma, dict(alg1=True, n_reconstruction=len(recon), n_validation=nv,
+                              gamma_r=gamma_r, gamma_v=gamma_v, cv_seed=seed)

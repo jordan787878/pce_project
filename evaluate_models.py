@@ -12,7 +12,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from utilities import load_samples, pce_moments
+from utilities import design_matrix, load_samples, pce_moments
 
 BASE = Path(__file__).resolve().parent
 BASIS = 'orthonormal_legendre_uniform_minus1_1'
@@ -57,8 +57,57 @@ def reference_data_dir(config_path):
     return (config_path.parent / config['data_dir']).resolve()
 
 
+def population_reference(y, u):
+    return dict(dataset_sha256=dataset_fingerprint(y, u), reference_sample_count=len(u),
+                reference_mean=float(np.mean(u)), reference_variance=float(np.var(u, ddof=0)),
+                variance_ddof=0, reference_type='empirical Monte Carlo')
+
+
+def moment_errors(mean, variance, reference):
+    ref_mean, ref_var = reference['reference_mean'], reference['reference_variance']
+    return dict(mean=mean, variance=variance,
+                reference_mean=ref_mean, reference_variance=ref_var,
+                reference_sample_count=reference['reference_sample_count'],
+                dataset_sha256=reference['dataset_sha256'],
+                mean_error=mean-ref_mean, variance_error=variance-ref_var,
+                mean_relative_error=abs(mean-ref_mean)/abs(ref_mean) if ref_mean else float('nan'),
+                variance_relative_error=abs(variance-ref_var)/abs(ref_var) if ref_var else float('nan'))
+
+
+def write_evaluation(output_dir, rows, reference):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with (output_dir / 'reference.json').open('w') as stream:
+        json.dump(reference, stream, indent=2)
+        stream.write('\n')
+    rows.sort(key=lambda row: (row['method'], row['n']))
+    with (output_dir / 'evaluation.csv').open('w', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    for method in sorted({row['method'] for row in rows}):
+        selected = [row for row in rows if row['method'] == method]
+        is_gp = method == 'gp'
+        x_field = 'n' if is_gp else 'n_over_m'
+        x = [row[x_field] for row in selected]
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
+        for axis, field, ref in zip(axes, ('mean', 'variance'), (reference['reference_mean'], reference['reference_variance'])):
+            axis.plot(x, [row[field] for row in selected], 'o-', lw=2, label='First N rows')
+            axis.axhline(ref, color='gray', linestyle='--',
+                         label=f'{reference["reference_sample_count"]:,}-sample MC reference')
+            axis.set(xlabel='Training samples (N)' if is_gp else 'N / M',
+                     ylabel=f'{"GP" if is_gp else "PCE"} {field}')
+            axis.grid(alpha=0.25)
+            axis.ticklabel_format(axis='y', style='sci', scilimits=(-3, 3))
+            axis.legend(fontsize=8)
+        fig.suptitle(f'Saved {method.upper()} models: mean and variance')
+        fig.savefig(output_dir / f'{method}_convergence.png', dpi=200)
+        plt.close(fig)
+    print(f'Saved moment evaluation to {output_dir}')
+
+
 def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
-    """Evaluate population-moment convergence; no predictions or holdout split."""
+    """Compare count-scale model moments with the full empirical reference."""
     paths = sorted(Path(models_dir).glob('pce_*_first_N*.npz'))
     if not paths:
         raise ValueError(f'No saved first-N models found in {models_dir}')
@@ -73,56 +122,33 @@ def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
     y, u = load_samples(data_dir)
     if any(model['indices'].shape[1] != y.shape[1] for _, model in models):
         raise ValueError('Model input dimension does not match the reference dataset')
-    if any(str(model.get('output_transform', 'identity')) != 'identity' for _, model in models):
-        raise ValueError('Moment comparison expects models fitted to the raw output, not transformed outputs')
-    ref_mean, ref_var = float(np.mean(u)), float(np.var(u, ddof=0))
-    fingerprint = dataset_fingerprint(y, u)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    reference = dict(dataset_sha256=fingerprint, reference_sample_count=len(u),
-                     reference_mean=ref_mean, reference_variance=ref_var,
-                     variance_ddof=0, reference_type='empirical Monte Carlo')
-    with (output_dir / 'reference.json').open('w') as stream:
-        json.dump(reference, stream, indent=2)
-        stream.write('\n')
-    print(f'{len(u):,}-sample empirical reference: mean={ref_mean:.8g}, '
-          f'variance={ref_var:.8g}; dataset SHA256={fingerprint[:12]}')
+    reference = population_reference(y, u)
+    print(f'{len(u):,}-sample empirical reference: mean={reference["reference_mean"]:.8g}, '
+          f'variance={reference["reference_variance"]:.8g}; dataset SHA256={reference["dataset_sha256"][:12]}')
     rows = []
     for path, model in models:
-        mean, variance = pce_moments(model['coefficients'])
+        transform = str(model.get('output_transform', 'identity'))
+        if transform == 'identity':
+            mean, variance = pce_moments(model['coefficients'])
+        elif transform == 'log10':
+            counts = np.empty(len(y))
+            try:
+                with np.errstate(over='raise', invalid='raise'):
+                    for start in range(0, len(y), 512):
+                        batch = slice(start, start + 512)
+                        log_counts = design_matrix(y[batch], model['indices']) @ model['coefficients']
+                        counts[batch] = np.power(10.0, log_counts)
+                    mean, variance = float(counts.mean()), float(counts.var(ddof=0))
+            except FloatingPointError as error:
+                raise ValueError(f'{path}: count-scale predictions or moments exceed numerical range') from error
+        else:
+            raise ValueError(f'{path}: unsupported output transform {transform!r}')
         m = len(model['coefficients'])
-        rows.append(dict(model=path.name, method=str(model['method']),
+        rows.append(dict(model=path.name, method=str(model['method']), output_transform=transform,
                          n=int(model['n']), m=m, n_over_m=int(model['n'])/m,
-                         mean=mean, variance=variance,
-                         reference_mean=ref_mean, reference_variance=ref_var,
-                         reference_sample_count=len(u), dataset_sha256=fingerprint,
-                         mean_error=mean-ref_mean, variance_error=variance-ref_var,
-                         mean_relative_error=abs(mean-ref_mean)/abs(ref_mean)
-                         if ref_mean else float('nan'),
-                         variance_relative_error=abs(variance-ref_var)/abs(ref_var)
-                         if ref_var else float('nan')))
+                         **moment_errors(mean, variance, reference)))
         print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}')
-    rows.sort(key=lambda row: (row['method'], row['n']))
-    with (output_dir / 'evaluation.csv').open('w', newline='') as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    for method in sorted({row['method'] for row in rows}):
-        selected = [row for row in rows if row['method'] == method]
-        x = [row['n_over_m'] for row in selected]
-        fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
-        for axis, field, ref in zip(axes, ('mean', 'variance'), (ref_mean, ref_var)):
-            axis.plot(x, [row[field] for row in selected], 'o-', lw=2, label='First N rows')
-            axis.axhline(ref, color='gray', linestyle='--',
-                         label=f'{len(u):,}-sample MC reference')
-            axis.set(xlabel='N / M', ylabel=f'PCE {field}')
-            axis.grid(alpha=0.25)
-            axis.ticklabel_format(axis='y', style='sci', scilimits=(-3, 3))
-            axis.legend(fontsize=8)
-        fig.suptitle(f'Saved {method.upper()} models: mean and variance')
-        fig.savefig(output_dir / f'{method}_convergence.png', dpi=200)
-        plt.close(fig)
-    print(f'Saved moment evaluation to {output_dir}')
+    write_evaluation(output_dir, rows, reference)
     return rows
 
 
