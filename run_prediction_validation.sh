@@ -20,6 +20,8 @@ extra_models=(
   'deg3_lsN912 results/models_deg3_ls/models/pce_ls_first_N912.npz'
 )
 
+skip_bodies=(chury, bennu)
+
 cases=("$@")
 if (( $# == 0 )); then
   shopt -s nullglob
@@ -32,6 +34,12 @@ if (( $# == 0 )); then
     filename=${input##*/}
     cases+=("${filename%_params_fit.json}")
   done
+  # for input in "${inputs[@]}"; do
+  #   filename=${input##*/}
+  #   body=${filename%_params_fit.json}
+  #   [[ " ${skip_bodies[*]} " == *" $body "* ]] && continue
+  #   cases+=("$body")
+  # done
 fi
 
 for body in "${cases[@]}"; do
