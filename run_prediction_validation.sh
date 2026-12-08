@@ -13,6 +13,10 @@ models=(
   'cs_logN171 results/models_cs_log/models/pce_cs_first_N171.npz'
 )
 
+# Methods drawn as thick lines in the main plot, for any sample size N; the
+# other models are dotted. Patterns are shell-style and matched by validate_models.py.
+highlight=('ls_logN[0-9]*' 'cs_logalg1N[0-9]*')
+
 # Extra plot for one body: the raw-count degree-2 LS model (first entry of models)
 # against a degree-3 LS model, to show that a higher degree does not fix it.
 extra_body=arrokoth
@@ -58,7 +62,8 @@ for body in "${cases[@]}"; do
     "$python_bin" predict_models.py --input "$input" --model "$model" --output "$csv"
     predictions+=("$csv")
   done
-  "$python_bin" validate_models.py --predictions "${predictions[@]}" --truth "$truth"
+  "$python_bin" validate_models.py --predictions "${predictions[@]}" --truth "$truth" \
+    --highlight "${highlight[@]}"
   if [[ "$body" == "$extra_body" ]]; then
     extra_predictions=("${predictions[0]}")
     for entry in "${extra_models[@]}"; do

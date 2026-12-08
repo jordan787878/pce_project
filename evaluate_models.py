@@ -1,4 +1,9 @@
-"""Compare saved PCE means and variances with full-data empirical moments."""
+"""Compare saved PCE means and variances with full-data empirical moments.
+
+Also reports the prediction error on a fixed held-out set: every row after the
+largest training sample count among the evaluated models. For example, if the
+largest model uses the first 684 rows, rows 685 onward are used for validation.
+"""
 from __future__ import annotations
 
 import argparse
@@ -74,6 +79,50 @@ def moment_errors(mean, variance, reference):
                 variance_relative_error=abs(variance-ref_var)/abs(ref_var) if ref_var else float('nan'))
 
 
+def predict_counts(model, y, path):
+    """Evaluate a saved PCE on count scale, undoing any output transform."""
+    transform = str(model.get('output_transform', 'identity'))
+    if transform not in ('identity', 'log10'):
+        raise ValueError(f'{path}: unsupported output transform {transform!r}')
+    counts = np.empty(len(y))
+    try:
+        with np.errstate(over='raise', invalid='raise'):
+            for start in range(0, len(y), 512):
+                batch = slice(start, start + 512)
+                values = design_matrix(y[batch], model['indices']) @ model['coefficients']
+                counts[batch] = np.power(10.0, values) if transform == 'log10' else values
+    except FloatingPointError as error:
+        raise ValueError(f'{path}: count-scale predictions exceed numerical range') from error
+    return counts
+
+
+def validation_errors(prediction, truth):
+    """Relative L2 error and RMSE of count-scale predictions on held-out rows."""
+    residual = prediction - truth
+    return dict(validation_relative_l2_error=float(np.linalg.norm(residual) / np.linalg.norm(truth)),
+                validation_rmse=float(np.sqrt(np.mean(residual ** 2))))
+
+
+def write_validation(output_dir, rows, first_row, last_row):
+    """Plot held-out relative L2 error against N/M, one figure per method."""
+    output_dir = Path(output_dir)
+    for method in sorted({row['method'] for row in rows}):
+        selected = sorted((row for row in rows if row['method'] == method), key=lambda row: row['n'])
+        fig, axis = plt.subplots(figsize=(7, 4.8), constrained_layout=True)
+        axis.plot([row['n_over_m'] for row in selected],
+                  [row['validation_relative_l2_error'] for row in selected], 'o-', lw=2,
+                  label='First N rows')
+        axis.set(xlabel='N / M', ylabel=r'Relative $L_2$ error $\|\hat u-u\|_2/\|u\|_2$',
+                 yscale='log',
+                 title=f'Saved {method.upper()} models: held-out validation error\n'
+                       f'rows {first_row}-{last_row} ({last_row - first_row + 1} samples)')
+        axis.grid(alpha=0.25, which='both')
+        axis.legend(fontsize=8)
+        fig.savefig(output_dir / f'{method}_validation.png', dpi=200)
+        plt.close(fig)
+    print(f'Saved held-out validation (rows {first_row}-{last_row}) to {output_dir}')
+
+
 def write_evaluation(output_dir, rows, reference):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -123,6 +172,12 @@ def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
     if any(model['indices'].shape[1] != y.shape[1] for _, model in models):
         raise ValueError('Model input dimension does not match the reference dataset')
     reference = population_reference(y, u)
+    # Fixed held-out set: rows after the largest training prefix in this folder.
+    holdout_start = max(int(model['n']) for _, model in models)
+    if holdout_start >= len(u):
+        raise ValueError(f'No held-out rows: the largest model uses {holdout_start} of {len(u)} samples')
+    y_valid, u_valid = y[holdout_start:], np.ravel(u[holdout_start:])
+    print(f'Held-out validation set: rows {holdout_start + 1}-{len(u)} ({len(u_valid)} samples)')
     print(f'{len(u):,}-sample empirical reference: mean={reference["reference_mean"]:.8g}, '
           f'variance={reference["reference_variance"]:.8g}; dataset SHA256={reference["dataset_sha256"][:12]}')
     rows = []
@@ -130,25 +185,24 @@ def evaluate(models_dir, data_dir, output_dir, evaluation_config=None):
         transform = str(model.get('output_transform', 'identity'))
         if transform == 'identity':
             mean, variance = pce_moments(model['coefficients'])
-        elif transform == 'log10':
-            counts = np.empty(len(y))
-            try:
-                with np.errstate(over='raise', invalid='raise'):
-                    for start in range(0, len(y), 512):
-                        batch = slice(start, start + 512)
-                        log_counts = design_matrix(y[batch], model['indices']) @ model['coefficients']
-                        counts[batch] = np.power(10.0, log_counts)
-                    mean, variance = float(counts.mean()), float(counts.var(ddof=0))
-            except FloatingPointError as error:
-                raise ValueError(f'{path}: count-scale predictions or moments exceed numerical range') from error
         else:
-            raise ValueError(f'{path}: unsupported output transform {transform!r}')
+            counts = predict_counts(model, y, path)
+            with np.errstate(over='raise', invalid='raise'):
+                try:
+                    mean, variance = float(counts.mean()), float(counts.var(ddof=0))
+                except FloatingPointError as error:
+                    raise ValueError(f'{path}: count-scale moments exceed numerical range') from error
+        validation = validation_errors(predict_counts(model, y_valid, path), u_valid)
         m = len(model['coefficients'])
         rows.append(dict(model=path.name, method=str(model['method']), output_transform=transform,
                          n=int(model['n']), m=m, n_over_m=int(model['n'])/m,
-                         **moment_errors(mean, variance, reference)))
-        print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}')
+                         **moment_errors(mean, variance, reference),
+                         validation_first_row=holdout_start + 1,
+                         validation_sample_count=len(u_valid), **validation))
+        print(f'{path.name}: mean={mean:.8g}, variance={variance:.8g}, '
+              f'held-out relative L2 error={validation["validation_relative_l2_error"]:.4g}')
     write_evaluation(output_dir, rows, reference)
+    write_validation(output_dir, rows, holdout_start + 1, len(u))
     return rows
 
 

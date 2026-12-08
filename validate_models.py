@@ -1,5 +1,6 @@
 """Plot predicted and observed occultation counts across physical parameter sweeps."""
 import argparse
+import fnmatch
 from pathlib import Path
 
 import matplotlib
@@ -9,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 
-def plot_sweep(prediction_paths, truth_path, labels, output, title):
+def plot_sweep(prediction_paths, truth_path, labels, output, title, highlight=()):
     frames = [pd.read_csv(path) for path in prediction_paths]
     params = [key.removeprefix('physical_') for key in frames[0] if key.startswith('physical_')]
     tables = []
@@ -40,6 +41,20 @@ def plot_sweep(prediction_paths, truth_path, labels, output, title):
                 raise ValueError(f'{path} and {truth_path} have different parameter combinations')
     settings = curves[0][groups].drop_duplicates().itertuples(index=False, name=None) if groups else [()]
     markers = ['s', '^', 'D', 'v', 'P', 'X']
+    # Highlight entries are shell-style patterns (e.g. 'ls_logN[0-9]*'), so the
+    # same pattern keeps working when the training sample count N changes.
+    unmatched = [pattern for pattern in highlight
+                 if not any(fnmatch.fnmatchcase(label, pattern) for label in labels)]
+    if unmatched:
+        raise ValueError(f'--highlight patterns {unmatched} match none of the predictions {labels}')
+    highlighted = {label for label in labels
+                   if any(fnmatch.fnmatchcase(label, pattern) for pattern in highlight)}
+    # Without --highlight every prediction is dashed; with it, highlighted
+    # predictions are thick dashed lines and the others are thin dotted lines.
+    styles = {label: dict(linestyle='--', lw=1.5) for label in labels}
+    if highlight:
+        styles = {label: dict(linestyle='--', lw=3.0) if label in highlighted
+                  else dict(linestyle=':', lw=1.5) for label in labels}
     output.parent.mkdir(parents=True, exist_ok=True)
     for setting in settings:
         conditions = dict(zip(groups, setting))
@@ -50,8 +65,8 @@ def plot_sweep(prediction_paths, truth_path, labels, output, title):
             if i == 0:
                 ax.plot(curve[x], curve.value, 'o-', color='black', label=label)
             else:
-                ax.plot(curve[x], curve.value, linestyle='--', marker=markers[(i-1) % len(markers)],
-                        label=label)
+                ax.plot(curve[x], curve.value, marker=markers[(i-1) % len(markers)],
+                        label=label, **styles[label])
         caption = ', '.join(f'{key}={value:g}' for key, value in conditions.items())
         ax.set(xlabel=r'$R_a$' if x == 'R_a' else x, ylabel='Occultations (count)',
                title=f'{title}\n{caption}' if caption else title)
@@ -70,6 +85,8 @@ def main():
                         help='One or more model prediction CSV files')
     parser.add_argument('--truth', type=Path, required=True)
     parser.add_argument('--output', type=Path, help='Destination plot path')
+    parser.add_argument('--highlight', nargs='+', default=[],
+                        help="Label patterns to draw thick, e.g. 'ls_logN[0-9]*'; other predictions become dotted")
     args = parser.parse_args()
     try:
         single = len(args.predictions) == 1
@@ -85,7 +102,7 @@ def main():
         if prefix:
             asteroid = body[:1].upper() + body[1:]
             title = f'Predicted and observed occultations for {asteroid}'
-        plot_sweep(args.predictions, args.truth, labels, output, title)
+        plot_sweep(args.predictions, args.truth, labels, output, title, highlight=args.highlight)
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')
 
