@@ -1,0 +1,8 @@
+{
+  "dataset_sha256": "16aab35edae6dbaf50907fc6a02e25c39036546f3cb16c356a7a587feb4d6830",
+  "reference_sample_count": 1000,
+  "reference_mean": 176961.627,
+  "reference_variance": 46707114182.13788,
+  "variance_ddof": 0,
+  "reference_type": "empirical Monte Carlo"
+}

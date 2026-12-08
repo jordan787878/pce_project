@@ -8,7 +8,8 @@ Examples:
     python main.py --method cs
     python main.py --method both --random-reps 10
 
-Runs from the project root. All results are saved under results/.
+Runs from the project root. Saves models and fit tables; plots of moments and
+validation error are made by evaluate_models.py.
 """
 from __future__ import annotations
 import argparse
@@ -137,39 +138,6 @@ def random_trial_envelope(rows, field, ns):
     return values.mean(axis=1), values.min(axis=1), values.max(axis=1), count
 
 
-def plot_curves(rows, m, ref_mean, ref_variance, fname, random_reps):
-    method = rows[0]['method']
-    first = sorted((r for r in rows if r['selection'] == 'first'), key=lambda r: r['n'])
-    fig, ax = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
-    for axis, field, ref, ylabel in zip(
-        ax, ('mean', 'variance'), (ref_mean, ref_variance),
-        ('E[u] from PCE', 'Var[u] from PCE')
-    ):
-        x = np.array([r['n_over_m'] for r in first])
-        ns = [r['n'] for r in first]
-        values = np.array([r[field] for r in first])
-        axis.plot(x, values, 'o-', label='First N rows', lw=2, color='tab:blue')
-        axis.axhline(ref, color='gray', linestyle='--', label='Empirical MC reference')
-        if random_reps:
-            avg, low, high, n_trials = random_trial_envelope(rows, field, ns)
-            axis.fill_between(
-                x, low, high, color='tab:orange', alpha=0.22,
-                label=f'Random selections: min-max ({n_trials} trials)',
-                linewidth=0, zorder=1,
-            )
-            axis.plot(x, avg, 's-', color='tab:orange', lw=2,
-                      label=f'Random selections: mean ({n_trials} trials)',
-                      zorder=3)
-        axis.set_xlabel(f'N / M  (M={m})')
-        axis.set_ylabel(ylabel)
-        axis.grid(alpha=0.25)
-        axis.ticklabel_format(axis='y', style='sci', scilimits=(-3, 3))
-    ax[0].legend(fontsize=7.6, loc='best')
-    fig.suptitle(f'Problem 1: {"least squares" if method == "ls" else "BPDN (sparse)"} - mean and variance')
-    fig.savefig(fname, dpi=200)
-    plt.close(fig)
-
-
 def part2_comparison_table(rows, m, ref_var):
     """Pair LS and BPDN fits using the identical first-N samples in Part 2.
 
@@ -272,9 +240,6 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
                 rows.extend(one_curve(y, u, idx, ns, method, 'random',
                                       seed=random_seed + rep, verbose=True))
         all_rows.extend(rows)
-        if not cs_only:
-            plot_curves(rows, m, ref_mean, ref_var, output_dir / f'{method}_convergence.png',
-                        random_reps=random_reps if method == 'ls' else 0)
     if cs_only:
         return all_rows
     if 'cs' in methods and 'ls' in methods:
@@ -301,8 +266,7 @@ def run(methods=('ls',), random_reps=0, random_seed=2026, output_dir=BASE/'resul
             writer.writeheader()
             writer.writerows(all_rows)
 
-        # Export the same pointwise mean/min/max statistics shown as the
-        # square-marked curves and shaded range in Figure 1.
+        # Export pointwise mean/min/max statistics across the random LS trials.
         rand_rows = [r for r in all_rows if r['method'] == 'ls' and
                      r['selection'] == 'random']
         if rand_rows:
@@ -323,7 +287,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--method', choices=['ls', 'cs', 'both'], default='ls')
     parser.add_argument('--random-reps', type=int, default=0,
-                        help='Number of random LS trials (plot mean and min-max band; default: 0, disabled)')
+                        help='Number of random LS trials (saved to random_envelope.csv; default: 0, disabled)')
     parser.add_argument('--seed', type=int, default=2026)
     parser.add_argument('--data-dir', type=Path, default=BASE/'data'/'hw5',
                         help='Folder containing paired y_samples/u_samples MAT or CSV files')

@@ -1,16 +1,33 @@
 """Load paired standardized PCE inputs and scalar outputs from MAT or CSV."""
+import sys
 from pathlib import Path
 import numpy as np
 from scipy.io import loadmat
 
+# Mesh generation log; draws whose status is not "ok" (e.g. non-watertight
+# meshes) are bad draws and must never be used for training or evaluation.
+DEFAULT_MESH_LOG = Path(__file__).resolve().parents[1] / 'data/project/meshes/generated/meshes.csv'
 
-def load_samples(data_dir: str | Path) -> tuple[np.ndarray, np.ndarray]:
+
+def failed_draws(mesh_log: str | Path = DEFAULT_MESH_LOG) -> list[int]:
+    """Return the draw IDs marked as failed (status != "ok") in the mesh log."""
+    import pandas as pd
+    log = pd.read_csv(mesh_log)
+    if 'draw' not in log or 'status' not in log or log['draw'].isna().any():
+        raise ValueError(f'{mesh_log} must contain draw and status columns')
+    return sorted(int(draw) for draw in log.loc[log['status'] != 'ok', 'draw'])
+
+
+def load_samples(data_dir: str | Path,
+                 mesh_log: str | Path = DEFAULT_MESH_LOG) -> tuple[np.ndarray, np.ndarray]:
     """Read y_samples/u_samples; CSV rows are joined by draw, sorted by draw.
 
     CSV inputs use xi_* columns in file order (physical columns are ignored).
     CSV outputs use n_events, or a single non-draw output column. Draw IDs
-    must be unique. Only matched draws are used; invalid paired values fail
-    validation rather than being silently dropped. MAT inputs retain row order.
+    must be unique. Draws marked as failed in mesh_log are always removed from
+    both files before pairing; the mesh log is required for CSV data. Only
+    matched draws are used; invalid paired values fail validation rather than
+    being silently dropped. MAT inputs retain row order.
     """
     root = Path(data_dir)
     if (root / 'y_samples.csv').exists() and (root / 'u_samples.csv').exists():
@@ -20,6 +37,13 @@ def load_samples(data_dir: str | Path) -> tuple[np.ndarray, np.ndarray]:
         for name, frame in [('y_samples.csv', inputs), ('u_samples.csv', outputs)]:
             if 'draw' not in frame or frame['draw'].isna().any() or frame['draw'].duplicated().any():
                 raise ValueError(f'{name} must contain unique, nonmissing draw IDs')
+        if not Path(mesh_log).is_file():
+            raise ValueError(f'Mesh log {mesh_log} is required to exclude failed draws')
+        bad = failed_draws(mesh_log)
+        inputs = inputs[~inputs['draw'].isin(bad)]
+        outputs = outputs[~outputs['draw'].isin(bad)]
+        print(f'Excluded {len(bad)} failed draws marked in {Path(mesh_log).name}: {bad}',
+              file=sys.stderr)
         columns = [name for name in inputs.columns if name.startswith('xi_')]
         if not columns:
             raise ValueError('y_samples.csv must contain standardized xi_* input columns')
