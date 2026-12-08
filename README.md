@@ -38,7 +38,10 @@ these steps: LS fitting and moment evaluation, degree-3 LS fitting
 (`configs/pce_deg3_ls_fitted_sample_size.json`, up to N=912) and moment
 evaluation, and LS sensitivity slices 15 and 17.
 It then fits and evaluates the log10 LS, log10 CS (SPGL1), and log10 CS
-Algorithm 1 (SPGL1) models that `run_prediction_validation.sh` needs. Because
+Algorithm 1 (SPGL1) models that `run_prediction_validation.sh` needs, plus the
+degree-3 log10 CS Algorithm 1 model (`configs/pce_deg3_cs_fitted_sample_size.json`,
+output `results/models_cs_deg3_log_alg1`, evaluated in
+`results/evaluation_cs_deg3_log_alg1`). Because
 of this, SPGL1 is required: run `pip install -r requirements-optional.txt`.
 Its last step runs `plot_validation_comparison.py`, which overlays the held-out
 validation errors from the `evaluation.csv` files of two model families:
@@ -61,8 +64,8 @@ data folder as fitting.
 After those checks pass, the script **deletes only these folders**, which it
 then rebuilds:
 
-* `results/models_ls`, `results/models_deg3_ls`, `results/models_ls_log`, `results/models_cs_log`, `results/models_cs_log_alg1`
-* `results/evaluation_ls`, `results/evaluation_deg3_ls`, `results/evaluation_ls_log`, `results/evaluation_cs_log`, `results/evaluation_cs_log_alg1`
+* `results/models_ls`, `results/models_deg3_ls`, `results/models_ls_log`, `results/models_cs_log`, `results/models_cs_log_alg1`, `results/models_cs_deg3_log_alg1`
+* `results/evaluation_ls`, `results/evaluation_deg3_ls`, `results/evaluation_ls_log`, `results/evaluation_cs_log`, `results/evaluation_cs_log_alg1`, `results/evaluation_cs_deg3_log_alg1`
 * `results/sensitivity/pce_ls_first_N<largest_LS_N>`, `results/sensitivity_ls_log`, `results/sensitivity_cs_log_alg1`
 
 It also reruns sensitivity slices 15 and 17 for the log10 LS model (largest LS
@@ -101,11 +104,19 @@ example
 `results/validation/arrokoth_lsN684_ls_logN684_cs_logalg1N171_cs_logN171_vs_truth.png`.
 If the sweep varies more than one parameter, it saves one figure per setting of
 the other parameters and adds that setting to the file name. To compare a
-different set of models, edit the `models` array. The methods in the
-`highlight` array, `ls_logN[0-9]*` and `cs_logalg1N[0-9]*` (log10 LS and log10
-CS Algorithm 1 at any sample size N), are drawn as thick dashed lines and the
-other models as thin dotted lines; this uses `validate_models.py --highlight`,
-which takes shell-style patterns. Without `--highlight`, all predictions are
+different set of models, edit the `models` array. Line styles are set by method, for any sample size N, with
+shell-style patterns passed to `validate_models.py`: the `highlight` array
+(`ls_logN[0-9]*`, `cs_logalg1N[0-9]*`) is drawn as thick dashed lines
+(`--highlight`), the `dotted` array (`lsN[0-9]*`, `cs_logN[0-9]*`) as thin
+dotted lines (`--dotted`), and any other model as a regular dashed line.
+
+For each body it also makes a second plot with the same models plus the
+degree-3 log10 CS Algorithm 1 model with the largest N in
+`results/models_cs_deg3_log_alg1/models` (label `cs_deg3_logalg1N<N>`, currently
+N=912), saved in a separate folder,
+`results/validations_extend/<body>_lsN684_ls_logN684_cs_logalg1N171_cs_logN171_cs_deg3_logalg1N912_vs_truth.png`,
+so `results/validation/` keeps only the original plots.
+The script stops if that folder has no models. Without `--highlight`, all predictions are
 dashed. Like the main pipeline, it
 uses `.venv/bin/python` unless you set `PCE_PYTHON=/path/to/python`.
 
@@ -256,6 +267,20 @@ python evaluate_models.py \
   --models-dir results/models_cs_log_alg1/models \
   --data-dir data/new \
   --output-dir results/evaluation_cs_log_alg1
+```
+```bash
+python main.py --method cs \
+  --cs-solver spgl1 \
+  --data-dir data/new \
+  --cs-config configs/pce_deg3_cs_fitted_sample_size.json \
+  --degree 3 --log_count --alg1 \
+  --output-dir results/models_cs_deg3_log_alg1
+```
+```bash
+python evaluate_models.py \
+  --models-dir results/models_cs_deg3_log_alg1/models \
+  --data-dir data/new \
+  --output-dir results/evaluation_cs_deg3_log_alg1
 ```
 
 ### Coefficients comparison
