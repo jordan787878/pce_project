@@ -160,15 +160,16 @@ def load_fit(real_path, real_scale, fit_path, fit_scale):
 
 # region Bodies
 ## Vesta
-# vesta_real, vesta_params = load_fit('data/project/meshes/real/vesta.obj', 1,
-#                                     'data/project/meshes/real/vesta_params_fit.json',
-#                                     286.3)
+vesta_real, vesta_params = load_fit('data/project/meshes/real/vesta.obj', 1,
+                                    'data/project/meshes/real/vesta_params_fit.json',
+                                    286.3)
 # vesta_comp = compare(vesta_real, vesta_params,
 #                       anim = 'results/parameter_fits/vesta_fit_orbit.gif',
 #                       km = True)
 
-# vesta_comp = compare(vesta_real, vesta_params)
-# vesta_comp.show()
+vesta_comp = compare(vesta_real, vesta_params)
+vesta_comp.show()
+vesta_comp.screenshot('results/parameter_fits/vesta_fit_compare.png')
 
 ## Bennu
 # bennu_real, bennu_params = load_fit('data/project/meshes/real/bennu.obj', 1e3,
@@ -180,6 +181,7 @@ def load_fit(real_path, real_scale, fit_path, fit_scale):
 
 # bennu_comp = compare(bennu_real, bennu_params)
 # bennu_comp.show()
+# bennu_comp.screenshot('results/parameter_fits/bennu_fit_compare.png')
 
 ## Itokawa
 # itok_real, itok_params = load_fit('data/project/meshes/real/itokawa.obj', 1e3,
@@ -192,6 +194,7 @@ def load_fit(real_path, real_scale, fit_path, fit_scale):
 
 # itok_comp = compare(itok_real, itok_params)
 # itok_comp.show()
+# itok_comp.screenshot('results/parameter_fits/itokawa_fit_compare.png')
 
 ## 67P
 # chury_real, chury_params = load_fit('data/project/meshes/real/chury.obj', 1e3,
@@ -200,17 +203,23 @@ def load_fit(real_path, real_scale, fit_path, fit_scale):
 # chury_comp = compare(chury_real, chury_params,
 #                      anim = 'results/parameter_fits/chury_fit_orbit.gif',
 #                      zoom = 1.15)
+
+# chury_comp = compare(chury_real, chury_params)
 # chury_comp.show()
+# chury_comp.screenshot('results/parameter_fits/chury_fit_compare.png')
 
 ## Arrokoth
-arro_real, arro_params = load_fit('data/project/meshes/real/arrokoth.obj', 1e3,
-                                  'data/project/meshes/real/arrokoth_params_fit.json',
-                                  20600 / 2)
+# arro_real, arro_params = load_fit('data/project/meshes/real/arrokoth.obj', 1e3,
+#                                   'data/project/meshes/real/arrokoth_params_fit.json',
+#                                   20600 / 2)
 
-arro_comp = compare(arro_real, arro_params,
-                    anim = 'results/parameter_fits/arro_fit_orbit.gif',
-                    zoom = 1.0, arro = True, km = True)
+# arro_comp = compare(arro_real, arro_params,
+#                     anim = 'results/parameter_fits/arro_fit_orbit.gif',
+#                     zoom = 1.0, arro = True, km = True)
 # arro_comp = compare(arro_real, arro_params)
+# arro_comp.camera.zoom(0.9)
+# arro_comp.show()
+# arro_comp.screenshot('results/parameter_fits/arro_fit_compare.png')
 # arro_comp.show()
 
 
